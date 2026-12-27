@@ -7961,6 +7961,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror 2.0.24",
  "tokio",
  "tracing",
@@ -7975,6 +7976,7 @@ version = "0.1.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
+ "futures-util",
  "gpui-kit",
  "jiff 1.1.1",
  "regex",
