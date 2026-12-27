@@ -1,0 +1,306 @@
+name: Release
+
+# Push a tag such as v0.2.0 to build installers for every platform and
+# publish them as a GitHub pre-release. The tag must match the version in
+# Cargo.toml. Started by hand, the workflow only builds and keeps the
+# packages as workflow artifacts, unless "publish" is ticked: then it tags
+# the commit with the version from Cargo.toml and publishes the pre-release
+# just like a pushed tag. That also works from the GitHub mobile app.
+#
+# Nothing is published unless every test of ci.yml passed for the same commit.
+# README.md, "Taking back a bad release", says what to do when one slips
+# through.
+#
+# The macOS packages do not hold up the others: GitHub often has no Mac free
+# and cancels the jobs after a while. They join the published release once they
+# are built and tested. retry-macos.yml starts cancelled ones again, and so
+# does "Re-run failed jobs" on the same run.
+#
+# Update packages are signed with the key in the secrets
+# CARGO_PACKAGER_SIGN_PRIVATE_KEY and CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD.
+# Unikat only installs updates signed with that key
+# (crates/unikat-desktop/update-key.pub holds the public half), so nothing is
+# published that was not. README.md, "The signing key", says how to make one.
+#
+# Pull requests that change how the packages are built get them built and
+# checked too. They never see the key: a new one signs their packages. The
+# macOS packages are left out there, because Macs are scarce: to check those,
+# start the workflow by hand on the branch, without "publish".
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Tag the version from Cargo.toml and publish it as a pre-release
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/**
+      - crates/unikat-desktop/Cargo.toml
+      - crates/unikat-desktop/icons/**
+
+# Only a new push to a pull request cancels a run, see ci.yml.
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+  PACKAGER_VERSION: "0.11.8"
+
+jobs:
+  checks:
+    name: Checks
+    # Pull requests have a run of it already.
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, platform: linux-x86_64, formats: "deb,appimage" }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, platform: linux-aarch64, formats: "deb,appimage" }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, platform: windows-x86_64, formats: nsis }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, platform: windows-aarch64, formats: nsis }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env: &build-env
+      HAS_KEY: ${{ github.event_name != 'pull_request' && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY != '' }}
+    steps: &build-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: scripts/install-linux-deps.sh
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: Install cargo-packager
+        shell: bash
+        run: cargo packager --version 2>/dev/null | grep -q "$PACKAGER_VERSION" || cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
+      # Only on macOS: the checks above cover the other systems.
+      - name: Test
+        if: matrix.test
+        run: cargo test --workspace --locked
+      - name: Build
+        run: cargo build --release --locked -p unikat-desktop --target ${{ matrix.target }}
+      - name: Prepare AppImage tools
+        if: runner.os == 'Linux'
+        run: scripts/fetch-appimage-tools.sh
+      # Without a key there would be no update package for macOS to check.
+      - name: Make a signing key for this run
+        if: env.HAS_KEY != 'true'
+        shell: bash
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          echo "::notice::Signed with a key for this run only; these packages cannot be published"
+          cargo packager signer generate --ci --path "$RUNNER_TEMP/update-key"
+          echo "OWN_KEY=$(cat "$RUNNER_TEMP/update-key")" >> "$GITHUB_ENV"
+      - name: Build installers
+        shell: bash
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ env.OWN_KEY || secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ !env.OWN_KEY && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          # The output directory is relative to crates/unikat-desktop.
+          cargo packager -p unikat-desktop --release --target ${{ matrix.target }} \
+            --formats ${{ matrix.formats }} --out-dir ../../packages
+      # cargo-packager builds no RPM packages. This one gets a signature file
+      # like all the others.
+      - name: Build the RPM package
+        if: runner.os == 'Linux'
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ env.OWN_KEY || secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ !env.OWN_KEY && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          command -v rpmbuild || { sudo apt-get update -q; sudo apt-get install -y -q rpm; }
+          scripts/build-rpm.sh packages
+          cargo packager signer sign packages/*.rpm
+      - name: Check that the packages install
+        if: runner.os == 'Linux'
+        run: scripts/check-linux-packages.sh packages
+      - name: Start the AppImage
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q --no-install-recommends xvfb mesa-vulkan-drivers
+          scripts/check-start.sh packages/*.AppImage
+      # The only part of the installer that cargo-packager downloads without
+      # checking it. (The script for the macOS disk image comes from a fixed
+      # commit.)
+      - name: Check the installer plugin
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          plugin="$(cygpath "$LOCALAPPDATA")/.cargo-packager/NSIS/Plugins/x86-unicode/ApplicationID.dll"
+          echo "f6851dcbf0a39edecd8a46564bc455e5273736c3dbcb02b954c201c79ccdf117 *$plugin" | sha256sum --check
+      - name: Check the setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/check-windows-setup.ps1 (Get-Item packages/*-setup.exe).FullName
+      # A bundle without a valid signature counts as damaged once it was
+      # downloaded. Starting it needs a Mac of the same kind.
+      - name: Check the app bundle
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir update
+          tar -xzf packages/Unikat.app.tar.gz -C update
+          for app in packages/Unikat.app update/Unikat.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+          done
+          hdiutil verify packages/*.dmg
+          if [ "${TARGET%%-*}" = aarch64 ]; then
+            update/Unikat.app/Contents/MacOS/unikat &
+            sleep 15
+            kill $!
+          fi
+      - name: Collect files
+        shell: bash
+        run: scripts/collect-release-files.sh packages dist ${{ matrix.platform }} ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
+  build-macos:
+    name: Build ${{ matrix.target }}
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-latest, platform: macos-aarch64, formats: "app,dmg", test: true }
+          - { target: x86_64-apple-darwin, os: macos-latest, platform: macos-x86_64, formats: "app,dmg" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env: *build-env
+    steps: *build-steps
+
+  publish:
+    name: Publish pre-release
+    needs: [checks, build]
+    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the tag
+        id: tag
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+          elif [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Publish by hand only from main"
+            exit 1
+          else
+            tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+            if gh release view "$tag" > /dev/null 2>&1; then
+              echo "::error::Release $tag already exists; bump the version in Cargo.toml first"
+              exit 1
+            fi
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: "*-{linux,windows}-*"
+          merge-multiple: true
+      - name: Check the signatures
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q minisign
+          scripts/check-signatures.sh dist
+      - name: Write the update manifest
+        env:
+          REQUIRED_PLATFORMS: linux-x86_64,linux-aarch64,windows-x86_64,windows-aarch64
+        run: |
+          python3 scripts/update-manifest.py dist "${TAG#v}" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}" > latest.json
+          cat latest.json
+      # For a pushed tag the tag exists already; when started by hand,
+      # gh creates the tag on the built commit.
+      - name: Create the release
+        run: |
+          gh release create "$TAG" dist/* latest.json --target "$GITHUB_SHA" \
+            --title "Unikat ${TAG#v}" --generate-notes --prerelease
+      # Installed copies look for updates at releases/download/updates/latest.json.
+      - name: Point the update channel to this release
+        run: |
+          if ! gh release view updates > /dev/null 2>&1; then
+            gh release create updates --target "$GITHUB_SHA" --prerelease --title "Update channel" \
+              --notes "Unikat reads latest.json from here to find new versions. Do not delete."
+          fi
+          gh release upload updates latest.json --clobber
+
+  publish-macos:
+    name: Add macOS to the release
+    needs: [publish, build-macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.publish.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: "*-apple-darwin"
+          merge-multiple: true
+      - name: Check the signatures
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q minisign
+          scripts/check-signatures.sh dist
+      - name: Add macOS to the update manifest
+        env:
+          REQUIRED_PLATFORMS: macos-x86_64,macos-aarch64
+        run: |
+          gh release download "$TAG" --pattern latest.json --output released.json
+          python3 scripts/update-manifest.py dist "${TAG#v}" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}" released.json > latest.json
+          cat latest.json
+      - name: Add the packages
+        run: gh release upload "$TAG" dist/* latest.json --clobber
+      # Not when a newer release came out in the meantime, or an older one was
+      # put back.
+      - name: Offer the update on macOS
+        run: |
+          gh release download updates --pattern latest.json --output offered.json
+          if [ "$(jq -r .version offered.json)" = "${TAG#v}" ]; then
+            gh release upload updates latest.json --clobber
+          else
+            echo "::notice::The update channel offers another version than ${TAG#v}; it stays as it is"
+          fi

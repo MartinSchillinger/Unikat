@@ -34,6 +34,10 @@ jobs:
         run: scripts/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
+      - name: Release scripts
+        run: |
+          sudo apt-get install -y -q minisign
+          scripts/test-release-scripts.sh
       - run: cargo clippy --workspace --all-targets --locked
 
   # macOS has a workflow of its own, macos.yml.
@@ -55,6 +59,10 @@ jobs:
         run: scripts/install-linux-deps.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked
+      # Skipped otherwise, because they use the recycle bin of the user.
+      - name: Test the recycle bin
+        if: runner.os == 'Windows'
+        run: cargo test --workspace --locked -- --ignored real_trash
       # The tests draw without a display. This opens the real window.
       - name: Start the app
         if: runner.os == 'Linux'
