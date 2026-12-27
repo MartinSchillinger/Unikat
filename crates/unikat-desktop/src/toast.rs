@@ -6,7 +6,9 @@
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::{App, SharedString};
+use gpui_kit::{App, AsyncApp, SharedString};
+
+use crate::i18n::t_args;
 
 /// Groups equal messages, so the same error is shown once.
 struct ToastKey;
@@ -26,4 +28,19 @@ pub fn error(text: impl Into<SharedString>, cx: &mut App) {
             tracing::error!("no window to show the error in");
         }
     });
+}
+
+/// What the user chose in a dialog of the system; `None` if they closed it.
+/// If the dialog could not open, they hear why.
+pub async fn chosen<T>(
+    dialog: impl Future<Output = Result<gpui_kit::Result<Option<T>>, impl std::fmt::Display>>,
+    cx: &mut AsyncApp,
+) -> Option<T> {
+    let error = match dialog.await {
+        Ok(Ok(chosen)) => return chosen,
+        Ok(Err(error)) => error.to_string(),
+        Err(error) => error.to_string(),
+    };
+    cx.update(|cx| self::error(t_args(cx, "file-dialog-failed", &[("details", &error)]), cx));
+    None
 }

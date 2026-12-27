@@ -45,6 +45,7 @@ trash = { version = "=5.4.2", default-features = false, features = ["coinit_apar
 unic-langid = "0.9"
 unicode-normalization = "0.1"
 url = { version = "2", features = ["serde"] }
+windows-registry = "0.101"
 wiremock = "0.6"
 
 [workspace.lints.rust]

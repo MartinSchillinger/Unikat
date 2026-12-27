@@ -11,6 +11,7 @@
 mod files;
 mod session;
 mod sign_in;
+mod synced;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +23,7 @@ use url::Url;
 
 pub use files::OneDriveStorage;
 pub use sign_in::SignIn;
+pub use synced::synced_folders;
 
 use crate::place::AccountId;
 use crate::secrets::SecretStore;
@@ -164,6 +166,13 @@ impl OneDrive {
     /// for choosing one.
     pub async fn folders(&self, account: &AccountId, folder: &str) -> Result<Vec<String>> {
         files::folders(&self.session(account), folder).await
+    }
+
+    /// Whether a path in the account's own OneDrive is a folder that can be
+    /// searched, and not a file or a shortcut to what somebody else has
+    /// shared. [`Error::Gone`] if there is nothing. The top is empty.
+    pub async fn is_folder(&self, account: &AccountId, path: &str) -> Result<bool> {
+        files::is_folder(&self.session(account), path).await
     }
 }
 

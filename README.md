@@ -4,10 +4,9 @@ Unikat finds files with identical content, in folders on your computer and in
 OneDrive, and removes the copies by rules you set. It also shows which files
 one of two folders lacks, and copies or moves them if you want.
 
-**Unikat is at its beginning.** So far there is the window with its
-navigation, the settings for language and appearance, signing in to OneDrive
-accounts, and the core that the search will build on. It does not search or
-delete anything yet.
+**Unikat is at its beginning.** So far you can sign in to OneDrive accounts,
+choose the places for a search, and set, save and reuse the rules for it. The
+search itself is still missing: Unikat does not search or delete anything yet.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 
@@ -77,7 +76,8 @@ them needs an administrator.
 
 ## Settings and logs
 
-Unikat keeps `settings.json` and the folder `logs` in its data folder: on Linux
+Unikat keeps `settings.json`, the saved rule sets in `rule_sets.json` and the
+folder `logs` in its data folder: on Linux
 `~/.local/share/Unikat`, on Windows `%LOCALAPPDATA%\Unikat`, on macOS
 `~/Library/Application Support/Unikat`. `UNIKAT_DATA_DIR` chooses another one.
 
