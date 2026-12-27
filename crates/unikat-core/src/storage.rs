@@ -1,0 +1,128 @@
+//! The files of a place, behind one interface.
+//!
+//! Searching, comparing and deleting never touch a disk or a server
+//! directly. They ask the [`Storage`] of the place, so they work the same
+//! for this computer and for OneDrive.
+//!
+//! Between finding a file and deleting it, anything can happen to it. So
+//! whatever changes a file takes the [`FileEntry`] it was found as, and a
+//! storage must leave the file alone with [`Error::Changed`] if its
+//! [`version`](FileEntry::version) is another one by then.
+//!
+//! [`Error::Changed`]: crate::Error::Changed
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod memory;
+
+use futures_util::future::BoxFuture;
+use jiff::Timestamp;
+
+use crate::Result;
+
+/// A file as it was when it was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEntry {
+    /// How the storage finds the file again. Opaque to everybody else.
+    pub id: String,
+    /// The path from the top of the place, with `/` between the names on
+    /// every system. A file whose name is no valid text is reported as
+    /// [`Reason::Name`] instead, since two such names could look the same.
+    pub path: String,
+    pub size: u64,
+    pub modified: Timestamp,
+    /// Changes whenever the content does. Opaque: it can only be compared
+    /// with another version of the same file.
+    pub version: String,
+    /// The checksum, where the storage knows it without reading the file.
+    pub checksum: Option<Checksum>,
+}
+
+impl FileEntry {
+    /// The name without the folders in front.
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+}
+
+/// The ways to sum up the content of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChecksumKind {
+    /// What OneDrive computes for every file, in private and business
+    /// accounts. Not cryptographic: files made for it can share one.
+    QuickXor,
+    /// For places on this computer.
+    Blake3,
+}
+
+/// A checksum. Those of different kinds are never equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Checksum {
+    QuickXor([u8; 20]),
+    Blake3([u8; 32]),
+}
+
+/// Why a file could not be compared. It is listed for the user, and never
+/// counts as missing on its side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reason {
+    /// Only a placeholder of a cloud service is on this computer. Unikat
+    /// does not download it unasked.
+    Placeholder,
+    /// The storage knows no checksum for it.
+    NoChecksum,
+    /// The name is no valid text.
+    Name,
+    /// It could not be read, for this reason.
+    Unreadable(String),
+}
+
+/// Something that could not be compared: a file, or a folder with all that
+/// is in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unchecked {
+    /// Like [`FileEntry::path`], as well as it can be shown.
+    pub path: String,
+    pub reason: Reason,
+}
+
+/// What [`Storage::list`] comes across.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    File(FileEntry),
+    Unchecked(Unchecked),
+}
+
+/// The files of one [`Place`](crate::place::Place).
+///
+/// Dropping a future cancels the work. Work that blocks runs on a thread of
+/// its own and has to notice that by itself.
+pub trait Storage: Send + Sync {
+    /// Whether deleted files usually go to a trash. Only a hint for what the
+    /// user is told up front: [`Self::trash`] can still refuse a file.
+    fn has_trash(&self) -> bool;
+
+    /// Reports every file below the place, in any order. What cannot be read
+    /// is reported as [`Found::Unchecked`] and the rest goes on. An error
+    /// means that the list is not complete, so nothing may count as missing.
+    fn list<'a>(&'a self, report: &'a (dyn Fn(Found) + Send + Sync)) -> BoxFuture<'a, Result<()>>;
+
+    /// The checksum of the content, read now. Fails with
+    /// [`Error::Changed`](crate::Error::Changed) if that is not the content
+    /// `file` was found with.
+    fn checksum<'a>(&'a self, file: &'a FileEntry, kind: ChecksumKind) -> BoxFuture<'a, Result<Checksum>>;
+
+    /// Whether the file is still there as it was found:
+    /// [`Error::Changed`](crate::Error::Changed) or
+    /// [`Error::Gone`](crate::Error::Gone) if not. For the copy that stays,
+    /// right before the other one goes.
+    fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>>;
+
+    /// Moves the file to the trash if it is unchanged. Never deletes it for
+    /// good: where there is no trash for it, it stays and this fails with
+    /// [`Error::NoTrash`](crate::Error::NoTrash).
+    fn trash<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>>;
+
+    /// Deletes the file for good if it is unchanged. Only for files that
+    /// [`Self::trash`] refused and the user then agreed to lose.
+    fn delete_forever<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>>;
+}

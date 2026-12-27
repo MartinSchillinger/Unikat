@@ -1,0 +1,37 @@
+name: macOS
+
+# Trash, file names and folder access differ on a Mac, so Unikat is tested
+# there for every pull request. It is a workflow of its own because GitHub
+# often has no Mac free for a long time and then cancels the job: that must
+# not turn CI red. A cancelled run says nothing about the change; start it
+# again with "Re-run failed jobs".
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Only a new push to a pull request cancels a run, see ci.yml.
+concurrency:
+  group: macos-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+
+jobs:
+  test:
+    name: Tests (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --workspace --locked
