@@ -357,14 +357,16 @@ async fn signing_out_forgets_the_token_for_good() {
     let storage = cloud.storage("", &[], false);
     list(&storage).await.unwrap();
     // A renewal is under way when the user signs out.
-    let slow = tokens("access-2", "refresh-2", "").set_delay(Duration::from_millis(200));
+    let slow = tokens("access-2", "refresh-2", "").set_delay(Duration::from_secs(5));
     cloud.once("POST", "/login/common/oauth2/v2.0/token", slow).await;
+    let started = std::time::Instant::now();
     let (check, sign_out) = tokio::join!(cloud.onedrive.check(&account), async {
         tokio::time::sleep(Duration::from_millis(50)).await;
         cloud.onedrive.sign_out(&account).await
     });
-    check.unwrap();
+    assert!(matches!(check, Err(Error::SignedOut)), "{check:?}");
     sign_out.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(4), "signing out does not wait for the server");
     assert_eq!(cloud.secrets.get(ENTRY).unwrap(), None);
     // Also not for a search that still runs.
     assert!(matches!(list(&storage).await, Err(Error::SignedOut)));

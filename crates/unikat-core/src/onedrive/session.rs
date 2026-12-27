@@ -10,7 +10,7 @@ use std::time::Duration;
 use reqwest::header::RETRY_AFTER;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::time::Instant;
 use url::Url;
 
@@ -89,8 +89,6 @@ struct Tokens {
     access: Option<AccessToken>,
     /// Read from the keychain when it is first needed.
     refresh: Option<String>,
-    /// The user signed out. Nothing may be written to the keychain any more.
-    closed: bool,
 }
 
 struct AccessToken {
@@ -105,6 +103,9 @@ pub(super) struct Session {
     patience: Patience,
     account: AccountId,
     tokens: Arc<Mutex<Tokens>>,
+    /// Whether the user signs out or has done so. Nothing is written to the
+    /// keychain then, and a renewal that is under way ends.
+    closed: watch::Sender<bool>,
     /// OneDrive asked for a break until then.
     paused_until: StdMutex<Option<Instant>>,
 }
@@ -160,7 +161,16 @@ impl Session {
         patience: Patience,
         account: AccountId,
     ) -> Self {
-        Self { app, http, secrets, patience, account, tokens: Arc::default(), paused_until: StdMutex::default() }
+        Self {
+            app,
+            http,
+            secrets,
+            patience,
+            account,
+            tokens: Arc::default(),
+            closed: watch::Sender::new(false),
+            paused_until: StdMutex::default(),
+        }
     }
 
     pub fn account(&self) -> &AccountId {
@@ -190,7 +200,7 @@ impl Session {
                 .ok_or_else(|| Error::Refused("Microsoft gave no permission to stay signed in".into()))?;
             save(self.secrets.clone(), self.account.clone(), refresh.clone()).await?;
             tokens.refresh = Some(refresh);
-            tokens.closed = false;
+            self.closed.send_replace(false);
         }
         tokens.access = Some(AccessToken::new(answer));
         Ok(())
@@ -198,13 +208,17 @@ impl Session {
 
     /// Signs out.
     pub async fn close(&self) -> Result<()> {
-        // Waits for a renewal that is under way, or that would write its
-        // token to the keychain afterwards.
+        self.closed.send_replace(true);
+        // A renewal that is under way holds this until it has ended, so it
+        // cannot write its token to the keychain afterwards.
         let mut tokens = self.tokens.clone().lock_owned().await;
         let (secrets, name) = (self.secrets.clone(), entry(&self.account));
-        blocking(move || secrets.delete(&name)).await?;
-        *tokens = Tokens { closed: true, ..Tokens::default() };
-        Ok(())
+        let deleted = blocking(move || secrets.delete(&name)).await;
+        match &deleted {
+            Ok(()) => *tokens = Tokens::default(),
+            Err(_) => drop(self.closed.send_replace(false)),
+        }
+        deleted
     }
 
     /// Makes sure that the account is signed in, by getting a new token.
@@ -216,7 +230,7 @@ impl Session {
     /// A token for the next request. `refused` is one that did not work.
     async fn access_token(&self, refused: Option<&str>) -> Result<String> {
         let tokens = self.tokens.clone().lock_owned().await;
-        if tokens.closed {
+        if *self.closed.borrow() {
             return Err(Error::SignedOut);
         }
         if let Some(access) = &tokens.access
@@ -233,6 +247,7 @@ impl Session {
             secrets: self.secrets.clone(),
             account: self.account.clone(),
             patience: self.patience,
+            closed: self.closed.subscribe(),
         };
         tokio::spawn(renewal.run(tokens)).await.map_err(|error| Error::Internal(error.to_string()))?
     }
@@ -335,10 +350,11 @@ struct Renewal {
     secrets: Arc<dyn SecretStore>,
     account: AccountId,
     patience: Patience,
+    closed: watch::Receiver<bool>,
 }
 
 impl Renewal {
-    async fn run(self, mut tokens: OwnedMutexGuard<Tokens>) -> Result<String> {
+    async fn run(mut self, mut tokens: OwnedMutexGuard<Tokens>) -> Result<String> {
         let refresh = match &tokens.refresh {
             Some(refresh) => refresh.clone(),
             None => {
@@ -349,15 +365,25 @@ impl Renewal {
         let form =
             [("grant_type", "refresh_token"), ("refresh_token", &refresh), ("client_id", self.app.client_id.as_str())];
         let mut attempts = Attempts { patience: self.patience, failed: 0 };
-        let answer = loop {
-            match request_token(&self.app, &self.http, &form).await? {
-                Ok(Ok(answer)) => break answer,
-                Ok(Err(refusal)) => {
-                    tracing::warn!(error = %refusal.error, "the account has to be signed in to again");
-                    tokens.refresh = None;
-                    return Err(refusal.when_renewing());
+        let asking = async {
+            loop {
+                match request_token(&self.app, &self.http, &form).await? {
+                    Ok(answer) => return Ok::<_, Error>(answer),
+                    Err(later) => attempts.next(later).await?,
                 }
-                Err(later) => attempts.next(later).await?,
+            }
+        };
+        let answer = tokio::select! {
+            answer = asking => answer?,
+            // Without a connection, asking can take minutes.
+            Ok(_) = self.closed.wait_for(|closed| *closed) => return Err(Error::SignedOut),
+        };
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(refusal) => {
+                tracing::warn!(error = %refusal.error, "Microsoft gives no new token");
+                tokens.refresh = None;
+                return Err(refusal.when_renewing());
             }
         };
         if let Some(new) = answer.refresh_token.clone().filter(|new| *new != refresh)
