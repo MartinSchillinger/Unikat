@@ -11,23 +11,32 @@ rust-version = "1.100"
 
 [workspace.dependencies]
 unikat-core = { path = "crates/unikat-core" }
+base64 = "0.23"
+blake3 = "1"
 dirs = "7"
 fluent-bundle = "0.16"
 fluent-syntax = "0.12"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 gpui-kit = "1"
 jiff = { version = "1", features = ["serde"] }
+keyring = "4"
+rand = "0.10"
 regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["form", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 sys-locale = "0.3"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "std", "registry", "tracing-log"] }
 unic-langid = "0.9"
+unicode-normalization = "0.1"
+url = { version = "2", features = ["serde"] }
+wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

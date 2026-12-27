@@ -1,6 +1,7 @@
 //! The window: a sidebar on the left, and next to it a search with its
 //! steps, the rule sets or the settings.
 
+mod accounts;
 mod settings;
 mod sidebar;
 
@@ -12,6 +13,7 @@ use gpui_kit::{
 };
 
 use crate::a11y::Pressable;
+use crate::accounts::Accounts;
 use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings};
 use crate::i18n::t;
 use crate::{theme, title_bar};
@@ -72,6 +74,7 @@ pub struct MainWindow {
     page: Page,
     focus: FocusHandle,
     _appearance: Subscription,
+    _accounts: Subscription,
 }
 
 impl MainWindow {
@@ -79,7 +82,12 @@ impl MainWindow {
         let focus = cx.focus_handle();
         // The shortcuts work from the start, before anything is clicked.
         window.focus(&focus, cx);
-        Self { page: Page::Search(Step::Setup), focus, _appearance: theme::follow_system(window, cx) }
+        Self {
+            page: Page::Search(Step::Setup),
+            focus,
+            _appearance: theme::follow_system(window, cx),
+            _accounts: cx.observe_global::<Accounts>(|_, cx| cx.notify()),
+        }
     }
 
     pub fn page(&self) -> Page {
