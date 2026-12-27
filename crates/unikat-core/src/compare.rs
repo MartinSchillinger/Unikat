@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::StreamExt;
 use futures_util::future::join;
 use futures_util::stream;
+use serde::{Deserialize, Serialize};
 
 use crate::names::{self, Folders};
 use crate::place::{Overlap, Place, Scope, Side, SyncedFolder, overlap, resolved_synced};
@@ -273,7 +274,7 @@ pub struct FileId(usize);
 
 /// A file with the side it is on. Within a single folder, that is always the
 /// source.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Located {
     pub side: Side,
     pub entry: FileEntry,
@@ -289,7 +290,8 @@ struct File {
 }
 
 /// Who decided.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum By {
     Rule,
     User,

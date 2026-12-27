@@ -17,11 +17,12 @@ pub mod memory;
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 
 /// A file as it was when it was found.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEntry {
     /// How the storage finds the file again. Opaque to everybody else.
     pub id: String,
@@ -56,7 +57,8 @@ pub enum ChecksumKind {
 }
 
 /// A checksum. Those of different kinds are never equal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Checksum {
     QuickXor([u8; 20]),
     Blake3([u8; 32]),
