@@ -11,12 +11,14 @@
 //!   and what happens to it.
 //! * [`storage`] is the interface to the files of a place. Everything above
 //!   it works the same for this computer and for OneDrive.
+//! * [`quick_xor`] computes the checksum OneDrive has for its files.
 //! * [`paths`] says where Unikat keeps its own files.
 
 pub mod error;
 pub mod names;
 pub mod paths;
 pub mod place;
+pub mod quick_xor;
 pub mod rules;
 pub mod storage;
 
