@@ -8,7 +8,9 @@ all-features = true
 # Vulnerabilities, unsound and yanked crates fail the check. Unmaintained
 # crates only count for direct dependencies (cargo-deny's default); the
 # transitive ones are tracked by cargo-audit, see .cargo/audit.toml.
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5 has no fixed version; GPUI needs it on Linux for screen readers and file dialogs. Only programs of the same user can use the flaw, and only to cut these two off. zbus 6 is fixed." },
+]
 
 [licenses]
 # Unikat is GPL-3.0-only, so every dependency must be GPL-3.0-compatible.
