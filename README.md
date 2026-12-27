@@ -169,6 +169,11 @@ scripts/check-start.sh             # Linux: opens the real window on a virtual d
 scripts/test-release-scripts.sh    # needs minisign and jq
 ```
 
+On Windows and macOS, the tests for the real trash are skipped, because they
+put a file into yours and take it out again. CI runs them with
+`cargo test --workspace --locked -- --ignored real_trash`; on Windows, one of
+them needs an administrator.
+
 ## Settings and logs
 
 Unikat keeps `settings.json`, the saved rule sets in `rule_sets.json` and the

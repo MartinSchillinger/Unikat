@@ -11,6 +11,7 @@
 //!
 //! [`Error::Changed`]: crate::Error::Changed
 
+pub mod local;
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory;
 
@@ -61,6 +62,15 @@ pub enum Checksum {
     Blake3([u8; 32]),
 }
 
+impl Checksum {
+    pub fn kind(self) -> ChecksumKind {
+        match self {
+            Checksum::QuickXor(_) => ChecksumKind::QuickXor,
+            Checksum::Blake3(_) => ChecksumKind::Blake3,
+        }
+    }
+}
+
 /// Why a file could not be compared. It is listed for the user, and never
 /// counts as missing on its side.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +95,9 @@ pub enum Reason {
     /// in it, so that a search can tell a folder it left out from one that
     /// does not exist.
     Excluded,
+    /// A library of the Photos app of macOS, with all that is in it. Deleting
+    /// a file inside would damage the library, so it is not searched.
+    PhotoLibrary,
     /// It could not be read, for this reason.
     Unreadable(String),
 }
