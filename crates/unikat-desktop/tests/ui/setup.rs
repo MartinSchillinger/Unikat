@@ -24,10 +24,15 @@ fn fill(window: &TestWindow, cx: &mut TestAppContext, source: &Path, target: &Pa
     window.type_into(cx, "target-folder", target.to_str().unwrap());
 }
 
+/// What is searched, or was searched last.
+fn searched(window: &TestWindow, cx: &mut TestAppContext) -> Option<unikat_desktop::main_window::Search> {
+    cx.update(|cx| window.main.read(cx).run().map(|run| run.read(cx).setup().clone()))
+}
+
 /// Presses the button and waits until the folders are looked at.
 fn start(window: &TestWindow, cx: &mut TestAppContext) -> Option<unikat_desktop::main_window::Search> {
     window.click(cx, "search-start");
-    cx.update(|cx| window.main.read(cx).search().cloned())
+    searched(window, cx)
 }
 
 #[gpui_kit::test]
@@ -227,7 +232,7 @@ fn start_online(window: &TestWindow, cx: &mut TestAppContext) -> Option<unikat_d
         let started = window.page(cx) != Page::Search(Step::Setup);
         started || window.update(cx, |window, _| window.find("search-start").disabled()) != Some(true)
     });
-    cx.update(|cx| window.main.read(cx).search().cloned())
+    searched(window, cx)
 }
 
 #[gpui_kit::test]
@@ -254,7 +259,7 @@ fn each_location_keeps_its_folder(cx: &mut TestAppContext) {
     window.choose(cx, "source-location", ADA);
     window.click(cx, "search-start");
     let whole = Some(Scope::One(online("")));
-    wait_until(cx, |cx| cx.update(|cx| window.main.read(cx).search().map(|search| search.scope.clone())) == whole);
+    wait_until(cx, |cx| searched(&window, cx).map(|search| search.scope) == whole);
 }
 
 #[gpui_kit::test]

@@ -22,6 +22,7 @@ icon_assets!(
         Search,
         Settings,
         SlidersHorizontal,
+        Trash,
         X
     ]
 );

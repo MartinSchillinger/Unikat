@@ -130,6 +130,85 @@ search-start = Suche starten
 search-changes-nothing = Die Suche selbst verändert nichts.
 cancel = Abbrechen
 
+search-title = { $source } und { $target }
+search-listing = Dateien werden gesucht …
+search-listed = { $name }: { $count ->
+    [one] 1 Datei gefunden
+   *[other] { $count } Dateien gefunden
+}
+search-comparing = Inhalte werden verglichen …
+search-compared = { $done } von { $total } gelesen
+search-cancel = Suche abbrechen
+search-again = Erneut suchen
+search-failed = Die Suche konnte nicht starten: { $details }
+search-synced-unknown = Unikat kann nicht feststellen, welche Ordner auf diesem Rechner mit OneDrive synchronisiert sind. Eine Datei könnte dann ihre eigene Kopie sein. Deshalb startet die Suche nicht. ({ $details })
+search-replace-title = Neue Suche starten?
+search-replace-text = Was du beim letzten Ergebnis entschieden hast, geht dabei verloren. Deine Dateien betrifft das nicht.
+
+found-no-search = Starte zuerst unter „Einrichten“ eine Suche.
+found-redundant = doppelt belegt
+found-show = Anzeigen
+found-all = Alle Duplikate
+found-open = Zu entscheiden
+found-unchecked = Nicht geprüft
+found-folders = Ordner mit Duplikaten
+found-folder-filter = Ordner filtern
+found-no-folders = Keine Ordner
+found-top = Oberster Ordner
+found-duplicates-count = { $count } doppelt, { $size }
+found-same-only = Nichts zu löschen
+found-open-count = { $count } zu entscheiden
+found-file = Datei
+found-folder = Ordner
+found-reason = Grund
+found-copies = Kopien
+found-keeps = Bleibt
+found-trash = Papierkorb
+found-deletes = Wird gelöscht
+found-ask = Behalten?
+found-shared = Von anderen freigegeben
+found-keep-all = Alle behalten
+found-keep-also = Auch behalten
+found-reset = Zurücksetzen
+found-not-here = Hier nicht vorhanden
+found-decided = Von dir entschieden
+found-no-rule = Dafür gibt es keine Regel, also entscheidest du.
+found-same-file = Das ist ein und dieselbe Datei. Unikat löscht hier nichts.
+found-unconfirmed = Noch nicht Byte für Byte verglichen. Bis dahin löscht Unikat hier nichts.
+found-rule-source = Regel: In der Quelle löschen. Abweichungen gelten nur für die einzelne Datei.
+found-rule-target = Regel: Im Ziel löschen. Abweichungen gelten nur für die einzelne Datei.
+found-rule-oldest = Regel: Die älteste Datei bleibt. Abweichungen gelten nur für die einzelne Datei.
+found-rule-newest = Regel: Die neueste Datei bleibt. Abweichungen gelten nur für die einzelne Datei.
+found-rule-folder = Regel: Die Datei in „{ $folder }“ bleibt. Abweichungen gelten nur für die einzelne Datei.
+found-rule-ask = Regel: Du entscheidest bei jedem Treffer.
+found-hint = Ein Klick auf eine Kopie behält sie, die anderen werden gelöscht. Bisher ist nichts gelöscht.
+found-dry-run = Probelauf ansehen
+found-none = Unikat hat keine Duplikate gefunden.
+found-none-open = Es ist nichts zu entscheiden.
+found-unchecked-text = Diese Dateien und Ordner konnte Unikat nicht vergleichen. Sie bleiben unverändert liegen.
+found-unchecked-none = Unikat hat alles geprüft.
+found-synced = Ein Ort ist mit dem anderen synchronisiert oder könnte es sein. Was an einem gelöscht wird, verschwindet auch am anderen. Deshalb löscht Unikat in diesem Suchlauf nichts.
+found-incomplete = { $name } wurde nicht vollständig durchsucht, es können also Duplikate fehlen: { $details }
+found-unknown-exclusions = Diese ausgeschlossenen Ordner gibt es hier nicht: { $details }. Sind sie richtig geschrieben?
+found-download = { $count ->
+    [one] Für den Vergleich Byte für Byte lädt Unikat 1 Datei mit { $size } herunter. Sie wird nicht gespeichert.
+   *[other] Für den Vergleich Byte für Byte lädt Unikat { $count } Dateien mit { $size } herunter. Sie werden nicht gespeichert.
+}
+found-download-start = Herunterladen und vergleichen
+found-download-stop = Vergleich abbrechen
+found-download-failed = Der Vergleich Byte für Byte hat nicht geklappt: { $details }
+found-locked = Dieses Ergebnis wurde schon ausgeführt und lässt sich nicht mehr ändern. Starte für den aktuellen Stand eine neue Suche.
+
+reason-placeholder = Liegt nur in der Cloud und nicht auf diesem Rechner
+reason-no-checksum = OneDrive liefert keine Prüfsumme
+reason-name = Der Name enthält Zeichen, mit denen Unikat nicht sicher arbeiten kann
+reason-shared = Von anderen freigegeben, das Regelwerk bezieht das nicht ein
+reason-changed = Hat sich während der Suche geändert
+reason-link = Verknüpfung, der Unikat nicht folgt
+reason-excluded = Vom Regelwerk ausgeschlossen
+reason-photo-library = Mediathek der App „Fotos“. Löschen darin könnte sie beschädigen.
+reason-unreadable = Lässt sich nicht lesen: { $details }
+
 settings-title = Einstellungen
 settings-damaged = Die Einstellungen waren beschädigt und sind zurückgesetzt. Die alte Datei heißt jetzt „{ $file }“.
 settings-unreadable = Die Einstellungen lassen sich nicht lesen: { $details }

@@ -400,7 +400,8 @@ async fn comparing_by_bytes_tells_apart_what_shares_a_checksum() {
     assert!(deleted(&found).is_empty());
     assert!(matches!(found.plan().untouched(), [Untouched::Unconfirmed(_), Untouched::Unconfirmed(_)]));
 
-    search.confirm(&mut found, &|_| {}).await;
+    let confirmation = search.read(found.unconfirmed(), &|_| {}).await;
+    found.confirm(confirmation);
     assert_eq!(found.to_download(), Total::default());
     assert_eq!(deleted(&found), ["s:b"]);
     let source = found.folder_pairs().remove(0).source.unwrap();
@@ -414,9 +415,39 @@ async fn a_download_that_fails_confirms_nothing() {
     let search = two.search().await;
     let mut found = search.run(&|_| {}).await;
     two.target.break_file("a");
-    search.confirm(&mut found, &|_| {}).await;
+    let confirmation = search.read(found.unconfirmed(), &|_| {}).await;
+    found.confirm(confirmation);
     assert!(found.duplicates().is_empty() && deleted(&found).is_empty());
     assert_eq!(unchecked(&found).len(), 1);
+}
+
+/// Two copies on this computer need no download, so they can be decided
+/// before.
+#[tokio::test]
+async fn confirming_keeps_what_was_decided_before() {
+    // Only the place is on the disk. Both storages have to sum up in the same
+    // way.
+    let dir = tempfile::tempdir().unwrap();
+    let target = Arc::new(MemoryStorage::default());
+    write(&target, "c", "snow");
+    let mut rules = RuleSet::new("test");
+    rules.onedrive_check = OneDriveCheck::Bytes;
+    let source = Arc::new(MemoryStorage::default());
+    for (path, content) in [("a", "sand"), ("b", "sand"), ("c", "snow")] {
+        write(&source, path, content);
+    }
+    let local = Place::Local { folder: dir.path().to_owned() };
+    let scope = Scope::Two { source: local, target: online("b") };
+    let search = Search::new(&scope, rules, &[], |place| opened(if place.is_online() { &target } else { &source }));
+    let search = search.await.unwrap();
+    let mut found = search.run(&|_| {}).await;
+    assert_eq!(groups(&found), [["s:a", "s:b"], ["s:c", "t:c"]]);
+    let copies = found.duplicates()[0].copies().to_vec();
+    assert!(found.decide(0, &copies[1..]));
+    let confirmation = search.read(found.unconfirmed(), &|_| {}).await;
+    found.confirm(confirmation);
+    assert_eq!(deleted(&found), ["s:a"]);
+    assert_eq!(found.duplicates()[1].state(), &State::Open);
 }
 
 fn pair_paths(comparison: &Comparison) -> Vec<(Option<String>, Option<String>)> {

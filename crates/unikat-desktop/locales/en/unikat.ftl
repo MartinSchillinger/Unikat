@@ -130,6 +130,85 @@ search-start = Start search
 search-changes-nothing = The search itself changes nothing.
 cancel = Cancel
 
+search-title = { $source } and { $target }
+search-listing = Looking for files …
+search-listed = { $name }: { $count ->
+    [one] 1 file found
+   *[other] { $count } files found
+}
+search-comparing = Comparing contents …
+search-compared = { $done } of { $total } read
+search-cancel = Cancel the search
+search-again = Search again
+search-failed = The search could not start: { $details }
+search-synced-unknown = Unikat cannot tell which folders on this computer are synchronized with OneDrive. A file could then be its own copy, so the search does not start. ({ $details })
+search-replace-title = Start a new search?
+search-replace-text = What you decided about the last result will be lost. Your files are not affected.
+
+found-no-search = Start a search under “Set up” first.
+found-redundant = taken up twice
+found-show = Show
+found-all = All duplicates
+found-open = To decide
+found-unchecked = Not checked
+found-folders = Folders with duplicates
+found-folder-filter = Filter folders
+found-no-folders = No folders
+found-top = Top folder
+found-duplicates-count = { $count } duplicate, { $size }
+found-same-only = Nothing to delete
+found-open-count = { $count } to decide
+found-file = File
+found-folder = Folder
+found-reason = Reason
+found-copies = Copies
+found-keeps = Stays
+found-trash = Trash
+found-deletes = Will be deleted
+found-ask = Keep?
+found-shared = Shared by others
+found-keep-all = Keep all
+found-keep-also = Keep as well
+found-reset = Reset
+found-not-here = Not here
+found-decided = Decided by you
+found-no-rule = No rule covers this, so you decide.
+found-same-file = This is one and the same file. Unikat deletes nothing here.
+found-unconfirmed = Not compared byte by byte yet. Until then, Unikat deletes nothing here.
+found-rule-source = Rule: delete in the source. Exceptions only apply to the single file.
+found-rule-target = Rule: delete in the target. Exceptions only apply to the single file.
+found-rule-oldest = Rule: the oldest file stays. Exceptions only apply to the single file.
+found-rule-newest = Rule: the newest file stays. Exceptions only apply to the single file.
+found-rule-folder = Rule: the file in “{ $folder }” stays. Exceptions only apply to the single file.
+found-rule-ask = Rule: you decide about every match.
+found-hint = Click a copy to keep it, the others will be deleted. Nothing has been deleted so far.
+found-dry-run = Show the dry run
+found-none = Unikat found no duplicates.
+found-none-open = There is nothing to decide.
+found-unchecked-text = Unikat could not compare these files and folders. They stay as they are.
+found-unchecked-none = Unikat checked everything.
+found-synced = One place is synchronized with the other, or could be. What is deleted in one disappears from the other as well. So Unikat deletes nothing in this search.
+found-incomplete = { $name } was not searched to the end, so duplicates may be missing: { $details }
+found-unknown-exclusions = These excluded folders are not here: { $details }. Are they spelled correctly?
+found-download = { $count ->
+    [one] To compare byte by byte, Unikat downloads 1 file of { $size }. It is not saved.
+   *[other] To compare byte by byte, Unikat downloads { $count } files of { $size }. They are not saved.
+}
+found-download-start = Download and compare
+found-download-stop = Stop comparing
+found-download-failed = Comparing byte by byte did not work: { $details }
+found-locked = This result has already been carried out and can no longer be changed. Start a new search to see how things are now.
+
+reason-placeholder = Only in the cloud and not on this computer
+reason-no-checksum = OneDrive gives no checksum
+reason-name = The name has characters that Unikat cannot handle safely
+reason-shared = Shared by others, which the rule set leaves out
+reason-changed = Changed during the search
+reason-link = A link, which Unikat does not follow
+reason-excluded = Left out by the rule set
+reason-photo-library = Library of the Photos app. Deleting inside could damage it.
+reason-unreadable = Cannot be read: { $details }
+
 settings-title = Settings
 settings-damaged = The settings were damaged and have been reset. The old file is now called “{ $file }”.
 settings-unreadable = The settings cannot be read: { $details }

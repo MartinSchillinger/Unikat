@@ -6,6 +6,8 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::{Context, Window};
 use unic_langid::LanguageIdentifier;
 
+use crate::format::{Style, grouped};
+
 /// A language Unikat is translated into.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Language {
@@ -110,8 +112,21 @@ fn bundle(language: &'static Language) -> FluentBundle<FluentResource> {
     let mut bundle = FluentBundle::new(vec![langid]);
     // Unicode isolation marks would show up as stray characters in GPUI.
     bundle.set_use_isolating(false);
+    bundle.set_formatter(Some(match Style::of(language.id).group {
+        '.' => number::<'.', _>,
+        _ => number::<',', _>,
+    }));
     bundle.add_resource(resource).expect("no duplicate keys in shipped translations");
     bundle
+}
+
+/// Writes a count with a separator between the thousands.
+fn number<const SEPARATOR: char, M>(value: &FluentValue, _: &M) -> Option<String> {
+    match value {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "counts are whole")]
+        FluentValue::Number(number) => Some(grouped(number.value as u64, SEPARATOR)),
+        _ => None,
+    }
 }
 
 impl gpui_kit::Global for I18n {}
@@ -226,6 +241,10 @@ mod tests {
         ("version", "1.2.3"),
         ("folder", "Bilder"),
         ("size", "5"),
+        ("done", "3 GB"),
+        ("total", "4 GB"),
+        ("source", "s"),
+        ("target", "t"),
     ];
 
     #[test]
@@ -258,5 +277,7 @@ mod tests {
         assert_eq!(de.t("settings-title"), "Einstellungen");
         assert_eq!(de.t_args("about-version", &[("version", "1.2.3")]), "Version 1.2.3");
         assert_eq!(de.t("does-not-exist"), "does-not-exist");
+        assert_eq!(de.t_args("found-open-count", &[("count", "41298")]), "41.298 zu entscheiden");
+        assert_eq!(I18n::new("en").t_args("found-open-count", &[("count", "41298")]), "41,298 to decide");
     }
 }
