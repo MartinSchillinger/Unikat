@@ -19,6 +19,7 @@ winresource = "0.1.34"
 unikat-core.workspace = true
 cargo-packager-updater.workspace = true
 fluent-bundle.workspace = true
+futures-util.workspace = true
 gpui-kit.workspace = true
 jiff.workspace = true
 regex.workspace = true
