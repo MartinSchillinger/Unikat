@@ -3,18 +3,22 @@
 
 mod settings;
 mod sidebar;
+pub mod updates;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, Context, FocusHandle, FontWeight, IntoElement, ParentElement, Pixels, Render, Role, SharedString,
-    Size, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, ParentElement, Pixels, Render, Role,
+    SharedString, Size, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
 };
 
 use crate::a11y::Pressable;
 use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings};
 use crate::i18n::t;
+use crate::update::InstallKind;
 use crate::{theme, title_bar};
+
+use updates::Updates;
 
 /// The smallest the window can be made.
 pub const MIN_SIZE: Size<Pixels> = Size { width: px(900.), height: px(600.) };
@@ -71,7 +75,9 @@ pub enum Page {
 pub struct MainWindow {
     page: Page,
     focus: FocusHandle,
+    updates: Entity<Updates>,
     _appearance: Subscription,
+    _updates: Subscription,
 }
 
 impl MainWindow {
@@ -79,11 +85,23 @@ impl MainWindow {
         let focus = cx.focus_handle();
         // The shortcuts work from the start, before anything is clicked.
         window.focus(&focus, cx);
-        Self { page: Page::Search(Step::Setup), focus, _appearance: theme::follow_system(window, cx) }
+        let updates = cx.new(|cx| Updates::new(InstallKind::detect(), cx));
+        Self {
+            page: Page::Search(Step::Setup),
+            focus,
+            _appearance: theme::follow_system(window, cx),
+            // The settings show them too.
+            _updates: cx.observe(&updates, |_, _, cx| cx.notify()),
+            updates,
+        }
     }
 
     pub fn page(&self) -> Page {
         self.page
+    }
+
+    pub fn updates(&self) -> &Entity<Updates> {
+        &self.updates
     }
 
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -175,6 +193,7 @@ impl Render for MainWindow {
             .text_color(theme.foreground)
             .text_sm()
             .children(title_bar::render(window, cx))
+            .child(self.updates.clone())
             .child(
                 div().flex_1().min_h_0().flex().child(self.render_sidebar(window, cx)).child(
                     div()

@@ -1,4 +1,4 @@
-//! The settings: appearance, language and the version.
+//! The settings: appearance, language, the version and updates.
 
 use super::*;
 use crate::i18n::{I18n, t_args};
@@ -34,7 +34,7 @@ impl MainWindow {
             })
         });
         let languages = languages.collect();
-        let version = t_args(cx, "about-version", &[("version", env!("CARGO_PKG_VERSION"))]);
+        let about = updates::render_settings(&self.updates, cx);
         div()
             .flex()
             .flex_col()
@@ -45,17 +45,23 @@ impl MainWindow {
             .child(heading(t(cx, "settings-title")))
             .child(group("appearance", t(cx, "appearance-title"), looks.into(), cx))
             .child(group("language", t(cx, "language-title"), languages, cx))
-            .child(div().text_color(cx.theme().muted_foreground).child(version))
+            .child(card("about", Role::Group, t(cx, "about-title"), [about.into_any_element()], cx))
             .into_any_element()
     }
 }
 
-/// Options of which one is chosen, under their title.
-fn group(id: &'static str, title: SharedString, options: Vec<AnyElement>, cx: &App) -> impl IntoElement {
+/// A frame around settings that belong together, under their title.
+fn card(
+    id: &'static str,
+    role: Role,
+    title: SharedString,
+    content: impl IntoIterator<Item = AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
     div()
         .id(id)
-        .role(Role::RadioGroup)
+        .role(role)
         .test_support()
         .aria_label(title.clone())
         .flex()
@@ -66,7 +72,12 @@ fn group(id: &'static str, title: SharedString, options: Vec<AnyElement>, cx: &A
         .border_1()
         .border_color(theme.border)
         .child(div().pb_2().font_weight(FontWeight::SEMIBOLD).child(title))
-        .children(options)
+        .children(content)
+}
+
+/// Options of which one is chosen, under their title.
+fn group(id: &'static str, title: SharedString, options: Vec<AnyElement>, cx: &App) -> impl IntoElement {
+    card(id, Role::RadioGroup, title, options, cx)
 }
 
 fn option(

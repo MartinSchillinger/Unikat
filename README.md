@@ -6,7 +6,8 @@ one of two folders lacks, and copies or moves them if you want.
 
 **Unikat is at its beginning.** So far there is the window with its
 navigation, the settings for language and appearance, and the core that the
-search will build on. It does not search or delete anything yet.
+search will build on. It does not search or delete anything yet. There is no
+release so far.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 
@@ -46,13 +47,110 @@ Unikat needs Rust 1.100 or newer. Install Rust with [rustup](https://rustup.rs);
 cargo run -p unikat-desktop --release
 ```
 
+## Install and update
+
+Each release on GitHub has installers:
+
+| System | File | Updates |
+| --- | --- | --- |
+| Windows | `unikat_<version>_<arch>-setup.exe` | automatic |
+| macOS | `Unikat_<version>_<arch>.dmg` | automatic |
+| Linux | `unikat_<version>_<arch>.AppImage` | automatic |
+| Debian 13, Ubuntu 24.04 and newer | `unikat_<version>_<arch>.deb` | download the new package |
+| Fedora, RHEL 10, openSUSE | `unikat-<version>-1.<arch>.rpm` | download the new package |
+
+Install the packages with the package manager, so that it adds the libraries
+Unikat needs:
+
+```sh
+sudo apt install ./unikat_*.deb                            # Debian, Ubuntu
+sudo dnf install ./unikat-*.rpm                            # Fedora, RHEL
+sudo zypper install --allow-unsigned-rpm ./unikat-*.rpm    # openSUSE
+```
+
+The installers are not signed with a developer certificate:
+
+- **Windows:** SmartScreen warns when the setup starts. *More info*, then *Run
+  anyway* starts it.
+- **macOS:** The first start is blocked. Take the `.dmg` with `aarch64` in its
+  name for Apple silicon (M1 and newer), `x64` for Intel, drag Unikat to
+  *Applications* and open it there. Close the message, open System Settings ›
+  Privacy & Security, scroll down to Security, click *Open Anyway* and confirm.
+  This is needed once, not after updates.
+
+Uninstalling leaves the settings and logs where they are, see below.
+
+### Updates
+
+Unikat looks for a new version 10 seconds after start and then every six
+hours. It reads `latest.json` from the `updates` release on GitHub and sends
+nothing but its own version. A bar at the top offers the new version. Unikat
+only downloads it when you want it, checks its signature against the key built
+into the program, installs it and restarts. Copies that cannot replace
+themselves, such as a `.deb` package or Unikat started from the disk image,
+open the download page instead.
+
+The settings show the version and have a button to look for updates now. Set
+`UNIKAT_NO_UPDATES=1` to turn the search off; developer builds never look.
+
+## Publishing a release
+
+1. Raise `version` in the workspace `Cargo.toml` and merge that.
+2. In GitHub open Actions, Release, *Run workflow* on `main` and tick
+   *publish*. Or tag the merge commit, for example
+   `git tag v0.2.0 && git push origin v0.2.0`.
+
+The release workflow builds and checks the installers, signs the update
+packages and runs the CI workflow on the same commit. Only if all of that
+worked, it publishes a pre-release and points the `updates` release at the new
+`latest.json`. Started without *publish*, it does the same but publishes
+nothing.
+
+The macOS packages do not hold up the others. They join the release once they
+are built. If GitHub has no Mac free and cancels them, the workflow `Retry
+macOS` starts them again, up to six attempts. After that, open the run and
+choose *Re-run failed jobs*.
+
+### The signing key
+
+Unikat installs no update that was not signed with its key, so without one
+nothing is published and no copy looks for updates. To make it:
+
+```sh
+cargo install cargo-packager --version 0.11.8 --locked
+cargo packager signer generate --path unikat-update.key    # asks for a password
+```
+
+Put the content of `unikat-update.key` into the repository secret
+`CARGO_PACKAGER_SIGN_PRIVATE_KEY` and the password into
+`CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`. The content of
+`unikat-update.key.pub` goes into `crates/unikat-desktop/update-key.pub`. Keep
+a backup of the key and the password: without them, installed copies can never
+be updated again.
+
+### Taking back a bad release
+
+Installed copies only ever move to a higher version, so a bad release is
+replaced by a newer one, never by deleting it.
+
+1. Stop it from spreading. Whoever has not updated yet then stays on the last
+   good version, here 0.2.0:
+
+   ```sh
+   gh release download v0.2.0 --pattern latest.json
+   gh release upload updates latest.json --clobber
+   ```
+2. Fix the problem on `main`, or revert the change that caused it.
+3. Raise the version above the bad one and publish as usual.
+
 ## Tests
 
 ```sh
 cargo fmt --all --check
 RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --locked
 cargo test --workspace --locked
-scripts/check-start.sh    # Linux: opens the real window on a virtual display
+scripts/check-start.sh             # Linux: opens the real window on a virtual display
+scripts/test-release-scripts.sh    # needs minisign and jq
 ```
 
 ## Settings and logs
