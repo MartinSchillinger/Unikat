@@ -34,7 +34,7 @@ pub struct Updates {
 
 impl Updates {
     /// Looks for updates soon and then regularly, if there is a source.
-    pub fn new(kind: InstallKind, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let regularly = cx.has_global::<UpdateSource>().then(|| {
             cx.spawn(async move |this, cx| {
                 let mut wait = update::FIRST_CHECK_DELAY;
@@ -48,7 +48,7 @@ impl Updates {
             })
         });
         Self {
-            kind,
+            kind: InstallKind::detect(),
             found: None,
             postponed: false,
             activity: Activity::Idle,

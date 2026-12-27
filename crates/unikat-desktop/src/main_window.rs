@@ -9,18 +9,15 @@ pub mod updates;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, ParentElement, Pixels, Render, Role,
-    SharedString, Size, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
+    AnyElement, App, Context, FocusHandle, FontWeight, IntoElement, ParentElement, Pixels, Render, Role, SharedString,
+    Size, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
 };
 
 use crate::a11y::Pressable;
 use crate::accounts::Accounts;
 use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings};
 use crate::i18n::t;
-use crate::update::InstallKind;
 use crate::{theme, title_bar};
-
-use updates::Updates;
 
 /// The smallest the window can be made.
 pub const MIN_SIZE: Size<Pixels> = Size { width: px(900.), height: px(600.) };
@@ -77,35 +74,35 @@ pub enum Page {
 pub struct MainWindow {
     page: Page,
     focus: FocusHandle,
-    updates: Entity<Updates>,
-    _appearance: Subscription,
+    updates: gpui_kit::Entity<updates::Updates>,
     _updates: Subscription,
+    _appearance: Subscription,
     _accounts: Subscription,
 }
 
 impl MainWindow {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let updates = cx.new(updates::Updates::new);
         let focus = cx.focus_handle();
         // The shortcuts work from the start, before anything is clicked.
         window.focus(&focus, cx);
-        let updates = cx.new(|cx| Updates::new(InstallKind::detect(), cx));
         Self {
             page: Page::Search(Step::Setup),
             focus,
-            _appearance: theme::follow_system(window, cx),
             // The settings show them too.
             _updates: cx.observe(&updates, |_, _, cx| cx.notify()),
             updates,
+            _appearance: theme::follow_system(window, cx),
             _accounts: cx.observe_global::<Accounts>(|_, cx| cx.notify()),
         }
     }
 
-    pub fn page(&self) -> Page {
-        self.page
+    pub fn updates(&self) -> &gpui_kit::Entity<updates::Updates> {
+        &self.updates
     }
 
-    pub fn updates(&self) -> &Entity<Updates> {
-        &self.updates
+    pub fn page(&self) -> Page {
+        self.page
     }
 
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {

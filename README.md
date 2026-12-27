@@ -7,7 +7,7 @@ one of two folders lacks, and copies or moves them if you want.
 **Unikat is at its beginning.** So far there is the window with its
 navigation, the settings for language and appearance, signing in to OneDrive
 accounts, and the core that the search will build on. It does not search or
-delete anything yet. There is no release so far.
+delete anything yet.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 
@@ -63,7 +63,7 @@ with its application id in `UNIKAT_MICROSOFT_CLIENT_ID`.
 
 ## Install and update
 
-Each release on GitHub has installers:
+There is no release so far. Each one will have installers on GitHub:
 
 | System | File | Updates |
 | --- | --- | --- |
