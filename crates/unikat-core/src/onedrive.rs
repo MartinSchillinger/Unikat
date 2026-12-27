@@ -11,6 +11,7 @@
 mod files;
 mod session;
 mod sign_in;
+mod synced;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +23,7 @@ use url::Url;
 
 pub use files::OneDriveStorage;
 pub use sign_in::SignIn;
+pub use synced::synced_folders;
 
 use crate::place::AccountId;
 use crate::secrets::SecretStore;

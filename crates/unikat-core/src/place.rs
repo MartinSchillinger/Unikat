@@ -22,6 +22,15 @@ pub enum Place {
     OneDrive { account: AccountId, folder: String },
 }
 
+/// A folder on this computer that the OneDrive app keeps the same as an
+/// account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncedFolder {
+    pub folder: PathBuf,
+    /// `None` if it is not certain which account it is. It could be any then.
+    pub account: Option<AccountId>,
+}
+
 /// One of the two places that are compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -7967,6 +7967,7 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "url",
+ "windows-registry 0.101.0",
  "wiremock",
 ]
 
