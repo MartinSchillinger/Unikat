@@ -1,4 +1,4 @@
-//! The settings: appearance, language and the version.
+//! The settings: OneDrive accounts, appearance, language and the version.
 
 use super::*;
 use crate::controls::option;
@@ -44,6 +44,7 @@ impl MainWindow {
             .py_5()
             .max_w(px(640.))
             .child(heading(t(cx, "settings-title")))
+            .child(accounts::render(cx))
             .child(group("appearance", t(cx, "appearance-title"), looks.into(), cx))
             .child(group("language", t(cx, "language-title"), languages, cx))
             .child(div().text_color(cx.theme().muted_foreground).child(version))

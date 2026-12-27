@@ -1,6 +1,7 @@
 //! The window: a sidebar on the left, and next to it a search with its
 //! steps, the rule sets or the settings.
 
+mod accounts;
 mod rules;
 mod settings;
 mod setup;
@@ -14,6 +15,7 @@ use gpui_kit::{
 };
 
 use crate::a11y::Pressable;
+use crate::accounts::Accounts;
 use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings};
 use crate::i18n::t;
 use crate::{rule_library, theme, title_bar};
@@ -82,6 +84,7 @@ pub struct MainWindow {
     search: Option<Search>,
     focus: FocusHandle,
     _appearance: Subscription,
+    _accounts: Subscription,
 }
 
 impl MainWindow {
@@ -103,6 +106,7 @@ impl MainWindow {
             search: None,
             focus,
             _appearance: theme::follow_system(window, cx),
+            _accounts: cx.observe_global::<Accounts>(|_, cx| cx.notify()),
         }
     }
 

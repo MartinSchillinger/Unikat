@@ -12,6 +12,7 @@ icon_assets!(
     [
         ArrowLeftRight,
         ChevronsUpDown,
+        Cloud,
         Copy,
         Folder,
         FolderTree,

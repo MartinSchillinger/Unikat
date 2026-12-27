@@ -219,6 +219,7 @@ mod tests {
 
     /// A value for every argument a translation takes.
     const ARGS: &[(&str, &str)] = &[
+        ("count", "2"),
         ("name", "n"),
         ("details", "d"),
         ("file", "settings.damaged.json"),

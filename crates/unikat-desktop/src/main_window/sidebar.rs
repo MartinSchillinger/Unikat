@@ -30,18 +30,30 @@ impl MainWindow {
             .font_weight(FontWeight::BOLD)
             .child(img(theme::logo_mark(theme.mode)).size_6().flex_none())
             .child(t(cx, "app-title"));
-        let computer = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .child(Icon::new(IconName::Monitor).text_color(theme.muted_foreground))
-            .child(
-                div()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(t(cx, "place-computer")))
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(t(cx, "place-computer-hint"))),
-            );
+        let place = |icon, name: SharedString, details: SharedString| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .child(Icon::new(icon).flex_none().text_color(theme.muted_foreground))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                        .child(div().text_xs().text_color(theme.muted_foreground).child(details)),
+                )
+        };
+        let onedrive: Vec<_> = crate::accounts::list(cx)
+            .iter()
+            .map(|account| place(IconName::Cloud, crate::accounts::name(account, cx), accounts::details(account, cx)))
+            .collect();
+        let computer = place(IconName::Monitor, t(cx, "place-computer"), t(cx, "place-computer-hint"));
+        // Without an account, this is the way to the first one.
+        let add = onedrive
+            .is_empty()
+            .then(|| self.render_entry("nav-accounts", IconName::Cloud, "account-add", Page::Settings, cx));
         div()
             .id("sidebar")
             .role(Role::Navigation)
@@ -68,7 +80,9 @@ impl MainWindow {
             .child(label(t(cx, "searches-title")))
             .child(div().px_2().text_color(theme.muted_foreground).child(t(cx, "searches-none")))
             .child(label(t(cx, "places-title")))
+            .children(onedrive)
             .child(computer)
+            .children(add)
             .child(div().flex_1())
             .child(self.render_entry("nav-rules", IconName::SlidersHorizontal, "rules-title", Page::Rules, cx))
             .child(self.render_entry("nav-settings", IconName::Settings, "settings-title", Page::Settings, cx))

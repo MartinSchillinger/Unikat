@@ -122,6 +122,38 @@ settings-title = Einstellungen
 settings-damaged = Die Einstellungen waren beschädigt und sind zurückgesetzt. Die alte Datei heißt jetzt „{ $file }“.
 settings-unreadable = Die Einstellungen lassen sich nicht lesen: { $details }
 settings-not-saved = Die Einstellung gilt nur, bis du Unikat beendest. Sie ließ sich nicht speichern: { $details }
+
+accounts-title = OneDrive-Konten
+accounts-none = Noch kein Konto. Du kannst private Konten und Firmenkonten anmelden, auch mehrere gleichzeitig.
+accounts-unknown = { $count ->
+    [one] Ein gespeichertes Konto kann diese Version von Unikat nicht lesen. Es bleibt gespeichert.
+   *[other] { $count } gespeicherte Konten kann diese Version von Unikat nicht lesen. Sie bleiben gespeichert.
+}
+accounts-unavailable = Diese Version von Unikat ist noch nicht bei Microsoft registriert und kann keine Konten anmelden.
+account-personal = OneDrive privat
+account-business = OneDrive Firma
+account-signed-out = abgemeldet
+account-unreachable = nicht erreichbar
+account-add = OneDrive-Konto hinzufügen
+account-waiting = Melde dich im Browser an. Unikat wartet darauf.
+account-cancel = Abbrechen
+account-copy-link = Link kopieren
+account-check = Noch einmal prüfen
+account-sign-in-again = Erneut anmelden
+account-sign-out = Abmelden
+account-shared-allow = Freigegebene Ordner erlauben
+account-shared-hint = Ordner, die andere freigegeben haben, durchsucht Unikat hier nicht. Dafür verlangt Microsoft ein Recht auf alle Dateien, die das Konto erreicht.
+account-shared-allowed = Freigegebene Ordner sind erlaubt. Ob eine Suche sie einbezieht, legt das Regelwerk fest.
+account-admin-consent = In dieser Organisation muss ein Administrator Unikat erst erlauben. Danach zeigt der Browser eine Fehlerseite, das ist in Ordnung. Melde dich dann noch einmal an.
+account-admin-consent-open = Seite für Administratoren öffnen
+account-sign-in-failed = Die Anmeldung hat nicht geklappt. { $details }
+account-sign-out-failed = Das Konto ist noch angemeldet. { $details }
+account-error-offline = Microsoft ist nicht erreichbar: { $details }
+account-error-refused = Microsoft hat abgelehnt: { $details }
+account-error-keychain = Der Schlüsselbund des Systems lässt sich nicht nutzen: { $details }
+account-error-signed-out = Das Konto ist abgemeldet.
+account-error-declined = Du hast Unikat im Browser den Zugriff nicht erlaubt.
+
 appearance-title = Darstellung
 appearance-system = Wie das System
 appearance-light = Hell
