@@ -8,10 +8,10 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{AppContext, Entity, EventEmitter, Focusable, PathPromptOptions, Task};
-use unikat_core::place::{AccountId, Place, Scope, Side};
+use unikat_core::Error;
+use unikat_core::place::{AccountId, Place, Scope, Side, overlap};
 use unikat_core::rule_sets::typed_folder;
 use unikat_core::rules::RuleSet;
-use unikat_core::{Error, names};
 
 use super::rules::{confirm_discard, render_notices};
 use super::*;
@@ -50,26 +50,6 @@ fn locations(cx: &App) -> Vec<(Location, SharedString)> {
         (Location::OneDrive(account.id), label.into())
     });
     onedrive.chain([(Location::Computer, t(cx, "place-computer"))]).collect()
-}
-
-/// A folder that is there, to tell whether two overlap.
-enum Real {
-    /// Without links on the way.
-    Computer(PathBuf),
-    OneDrive(AccountId, String),
-}
-
-impl Real {
-    fn overlaps(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Real::Computer(a), Real::Computer(b)) => a.starts_with(b) || b.starts_with(a),
-            (Real::OneDrive(a, one), Real::OneDrive(b, two)) => {
-                let (one, two) = (names::key(one), names::key(two));
-                a == b && (names::is_within(&one, &two) || names::is_within(&two, &one))
-            }
-            _ => false,
-        }
-    }
 }
 
 /// One of the places, as far as it is filled in.
@@ -336,7 +316,7 @@ impl SetupPage {
     fn looked(
         &mut self,
         places: Vec<Place>,
-        looked: Vec<Result<Real, SharedString>>,
+        looked: Vec<Result<Place, SharedString>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -346,7 +326,7 @@ impl SetupPage {
             place.problem = looked.as_ref().err().cloned();
         }
         let Ok(real) = looked.into_iter().collect::<Result<Vec<_>, _>>() else { return };
-        self.overlap = matches!(&real[..], [source, target] if source.overlaps(target));
+        self.overlap = matches!(&real[..], [source, target] if overlap(source, target, &[]).is_some());
         if self.overlap {
             return;
         }
@@ -568,8 +548,9 @@ impl SetupPage {
     }
 }
 
-/// Looks whether a place can be searched, and says what is wrong if not.
-fn look_at(place: &Place, cx: &App) -> Task<Result<Real, SharedString>> {
+/// Looks whether a place can be searched, and says what is wrong if not. The
+/// result is the same place without links on the way.
+fn look_at(place: &Place, cx: &App) -> Task<Result<Place, SharedString>> {
     match place.clone() {
         Place::Local { folder } => {
             let look = cx.background_spawn(async move { open(&folder) });
@@ -579,7 +560,7 @@ fn look_at(place: &Place, cx: &App) -> Task<Result<Real, SharedString>> {
                     Either::Left((looked, _)) => looked,
                     Either::Right(_) => Err("place-no-answer"),
                 };
-                looked.map(Real::Computer).map_err(|key| cx.update(|cx| t(cx, key)))
+                looked.map(|folder| Place::Local { folder }).map_err(|key| cx.update(|cx| t(cx, key)))
             })
         }
         Place::OneDrive { account, folder } => {
@@ -589,7 +570,7 @@ fn look_at(place: &Place, cx: &App) -> Task<Result<Real, SharedString>> {
             // This has its own limits for how long OneDrive may take.
             let look = background::run(async move {
                 let real = onedrive.is_folder(&account, &folder).await?;
-                Ok(real.then_some(Real::OneDrive(account, folder)))
+                Ok(real.then_some(Place::OneDrive { account, folder }))
             });
             cx.spawn(async move |cx| {
                 let error = match look.await {

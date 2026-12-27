@@ -78,7 +78,15 @@ impl MainWindow {
                     .on_click(cx.listener(|this, _, window, cx| this.new_search(window, cx))),
             )
             .child(label(t(cx, "searches-title")))
-            .child(div().px_2().text_color(theme.muted_foreground).child(t(cx, "searches-none")))
+            .child(match self.search_title(cx) {
+                Some(title) => {
+                    let page = Page::Search(Step::Duplicates);
+                    self.render_named_entry("nav-search", IconName::Search, title, page, cx).into_any_element()
+                }
+                None => {
+                    div().px_2().text_color(theme.muted_foreground).child(t(cx, "searches-none")).into_any_element()
+                }
+            })
             .child(label(t(cx, "places-title")))
             .children(onedrive)
             .child(computer)
@@ -96,9 +104,19 @@ impl MainWindow {
         page: Page,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.render_named_entry(id, icon, t(cx, name), page, cx)
+    }
+
+    fn render_named_entry(
+        &self,
+        id: &'static str,
+        icon: IconName,
+        name: SharedString,
+        page: Page,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = cx.theme().clone();
         let active = self.page == page;
-        let name = t(cx, name);
         div()
             .id(id)
             .pressable(cx)
@@ -119,8 +137,8 @@ impl MainWindow {
                     .font_weight(FontWeight::SEMIBOLD)
             })
             .when(!active, |el| el.hover(|el| el.bg(theme.secondary)))
-            .child(Icon::new(icon))
-            .child(name)
+            .child(Icon::new(icon).flex_none())
+            .child(div().min_w_0().truncate().child(name))
             .on_click(cx.listener(move |this, _, _, cx| this.show(page, cx)))
     }
 }

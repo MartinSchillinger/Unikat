@@ -137,7 +137,8 @@ impl Search {
             comparison.contents += 1;
         }
         let kind = if comparison.online == [false, false] { ChecksumKind::Blake3 } else { ChecksumKind::QuickXor };
-        let sums = self.checksums(&comparison, &candidates, kind, report).await;
+        let candidates = candidates.iter().map(|&i| (i, comparison.files[i].side, &comparison.files[i].entry));
+        let sums = self.checksums(candidates.collect(), kind, report).await;
         comparison.set_contents(sums, |file| file.entry.size);
 
         self.identify(&mut comparison).await;
@@ -145,24 +146,30 @@ impl Search {
         comparison
     }
 
-    /// Compares what seems to be the same byte by byte, for
+    /// Reads what seems to be the same byte by byte, for
     /// [`OneDriveCheck::Bytes`]. This downloads what
     /// [`Comparison::to_download`] says, so the user has to agree first. Until
-    /// then those files are [`State::Unconfirmed`]. If the future is dropped,
-    /// they stay so.
+    /// [`Comparison::confirm`] gets the result, those files are
+    /// [`State::Unconfirmed`]. Dropping the future calls it off and changes
+    /// nothing.
     ///
     /// "Byte by byte" is a cryptographic checksum of all bytes on both sides,
     /// so that each file is read once, however many copies there are.
-    pub async fn confirm(&self, comparison: &mut Comparison, report: Report<'_>) {
-        if comparison.confirmed {
-            return;
-        }
-        let files: Vec<usize> = comparison.unconfirmed().map(|id| id.0).collect();
-        let sums = self.checksums(comparison, &files, ChecksumKind::Blake3, report).await;
-        // Files stay apart that were apart before.
-        comparison.set_contents(sums, |file| file.content);
-        comparison.confirmed = true;
-        comparison.group();
+    pub async fn read(&self, files: Unconfirmed, report: Report<'_>) -> Confirmation {
+        let files = files.0.iter().map(|(i, file)| (*i, file.side, &file.entry));
+        Confirmation(self.checksums(files.collect(), ChecksumKind::Blake3, report).await)
+    }
+
+    /// The files of a side, if it was searched. What is done to a file goes
+    /// through the storage it was found with.
+    pub fn storage(&self, side: Side) -> Option<&Arc<dyn Storage>> {
+        self.at(side).map(|location| &location.storage)
+    }
+
+    /// Whether one place is synchronized with the other, so that nothing can
+    /// be deleted at all.
+    pub fn is_synced(&self) -> bool {
+        self.synced
     }
 
     fn at(&self, side: Side) -> Option<&Location> {
@@ -192,26 +199,31 @@ impl Search {
     /// The checksums of these files, read where they are not known.
     async fn checksums(
         &self,
-        comparison: &Comparison,
-        files: &[usize],
+        files: Vec<(usize, Side, &FileEntry)>,
         kind: ChecksumKind,
         report: Report<'_>,
     ) -> Vec<(usize, Result<Checksum>)> {
-        let known = |i: usize| comparison.files[i].entry.checksum.filter(|sum| sum.kind() == kind);
-        let (known, unknown): (Vec<_>, Vec<_>) =
-            files.iter().map(|&i| (i, known(i))).partition(|(_, sum)| sum.is_some());
-        let mut sums: Vec<_> = known.into_iter().filter_map(|(i, sum)| Some((i, Ok(sum?)))).collect();
+        let mut sums = Vec::new();
+        let mut unknown = Vec::new();
+        for (i, side, entry) in files {
+            match entry.checksum.filter(|sum| sum.kind() == kind) {
+                Some(sum) => sums.push((i, Ok(sum))),
+                None => unknown.push((i, side, entry)),
+            }
+        }
 
-        let of = unknown.iter().map(|&(i, _)| comparison.files[i].entry.size).collect();
+        let of = unknown.iter().map(|(_, _, entry)| entry.size).collect();
         let mut done = Total::default();
-        let mut reading = stream::iter(unknown)
-            .map(|(i, _)| async move {
-                let file = &comparison.files[i];
-                (i, self.storage(file.side).checksum(&file.entry, kind).await)
+        report(Progress::Compared { done, of });
+        let unknown = &unknown;
+        let mut reading = stream::iter(0..unknown.len())
+            .map(|position| async move {
+                let (i, side, entry) = unknown[position];
+                (i, entry.size, self.found_with(side).checksum(entry, kind).await)
             })
             .buffer_unordered(AT_ONCE);
-        while let Some((i, sum)) = reading.next().await {
-            done.add(comparison.files[i].entry.size);
+        while let Some((i, size, sum)) = reading.next().await {
+            done.add(size);
             report(Progress::Compared { done, of });
             sums.push((i, sum));
         }
@@ -227,7 +239,7 @@ impl Search {
             stream::iter(comparison.repeated())
                 .map(|i| async move {
                     let file = &comparison.files[i];
-                    (i, self.storage(file.side).identity(&file.entry).await)
+                    (i, self.found_with(file.side).identity(&file.entry).await)
                 })
                 .buffer_unordered(AT_ONCE)
                 .collect()
@@ -242,11 +254,18 @@ impl Search {
         }
     }
 
-    fn storage(&self, side: Side) -> &dyn Storage {
+    fn found_with(&self, side: Side) -> &dyn Storage {
         // Files come only from sides that were listed.
         &*self.at(side).expect("a file has a side that was searched").storage
     }
 }
+
+/// What has to be read before it is certain that it is the same, see
+/// [`Comparison::unconfirmed`].
+pub struct Unconfirmed(Vec<(usize, Located)>);
+
+/// What [`Search::read`] found out.
+pub struct Confirmation(Vec<(usize, Result<Checksum>)>);
 
 /// Names a file within its [`Comparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -287,7 +306,7 @@ pub enum State {
     /// one place is synchronized with the other. Nothing is deleted.
     SameFile,
     /// The files still have to be compared byte by byte, see
-    /// [`Search::confirm`]. Nothing is deleted before.
+    /// [`Search::read`]. Nothing is deleted before.
     Unconfirmed,
 }
 
@@ -346,7 +365,7 @@ impl Comparison {
 
     /// Everything that is there more than once, by the path of the first copy.
     /// The position in this list names a duplicate for [`Self::decide`], until
-    /// [`Search::confirm`] ran.
+    /// [`Self::confirm`].
     pub fn duplicates(&self) -> &[Duplicate] {
         &self.duplicates
     }
@@ -381,10 +400,35 @@ impl Comparison {
         self.synced
     }
 
-    /// What [`Search::confirm`] would download. Nothing if it is not needed.
+    /// What [`Search::read`] would download. Nothing if it is not needed.
     pub fn to_download(&self) -> Total {
         let online = |&id: &FileId| self.online[side_index(self.files[id.0].side)];
-        self.unconfirmed().filter(online).map(|id| self.files[id.0].entry.size).collect()
+        self.unconfirmed_files().filter(online).map(|id| self.files[id.0].entry.size).collect()
+    }
+
+    /// What [`Search::read`] has to read, for [`Self::confirm`].
+    pub fn unconfirmed(&self) -> Unconfirmed {
+        Unconfirmed(self.unconfirmed_files().map(|id| (id.0, self.located(id))).collect())
+    }
+
+    /// Takes over what [`Search::read`] found out about the
+    /// [`Self::unconfirmed`] files of this comparison. What was decided about
+    /// others stays decided.
+    pub fn confirm(&mut self, confirmation: Confirmation) {
+        if self.confirmed {
+            return;
+        }
+        let certain = std::mem::take(&mut self.duplicates).into_iter().filter(|d| d.state != State::Unconfirmed);
+        let mut certain: HashMap<_, _> = certain.map(|duplicate| (duplicate.copies, duplicate.state)).collect();
+        // Files stay apart that were apart before.
+        self.set_contents(confirmation.0, |file| file.content);
+        self.confirmed = true;
+        self.group();
+        for duplicate in &mut self.duplicates {
+            if let Some(state) = certain.remove(&duplicate.copies) {
+                duplicate.state = state;
+            }
+        }
     }
 
     /// Decides which copies stay; all others go. Says `false` and changes
@@ -552,7 +596,7 @@ impl Comparison {
         }
     }
 
-    fn unconfirmed(&self) -> impl Iterator<Item = FileId> {
+    fn unconfirmed_files(&self) -> impl Iterator<Item = FileId> {
         self.duplicates.iter().filter(|duplicate| duplicate.state == State::Unconfirmed).flat_map(|d| d.copies.clone())
     }
 

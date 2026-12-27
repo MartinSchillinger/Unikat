@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{App, AppContext, Context, Entity, Role, TestAppContext, Window, WindowHandle, px, size};
+use gpui_kit::{App, AppContext, Context, ElementId, Entity, Role, TestAppContext, Window, WindowHandle, px, size};
 use unikat_core::onedrive::{self, OneDrive};
 use unikat_core::rule_sets::RuleSetFile;
 use unikat_core::secrets::{MemorySecrets, SecretStore};
@@ -23,6 +23,8 @@ use unikat_desktop::theme::{Appearance, appearance};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "ui/duplicates.rs"]
+mod duplicates;
 #[path = "ui/rules.rs"]
 mod rules;
 #[path = "ui/setup.rs"]
@@ -42,6 +44,8 @@ impl TestWindow {
 
     /// The same with these saved settings.
     fn open_with(settings: &str, cx: &mut TestAppContext) -> Self {
+        // What a search finds comes from other threads.
+        cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("settings.json"), settings).unwrap();
         cx.update(|cx| {
@@ -66,7 +70,7 @@ impl TestWindow {
         result.unwrap()
     }
 
-    fn click(&self, cx: &mut TestAppContext, id: &'static str) {
+    fn click(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) {
         self.update(cx, |window, cx| window.click(id, cx));
     }
 
@@ -78,7 +82,7 @@ impl TestWindow {
         cx.update(|cx| self.main.read(cx).page())
     }
 
-    fn label(&self, cx: &mut TestAppContext, id: &'static str) -> String {
+    fn label(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) -> String {
         self.update(cx, |window, _| window.find(id).label().unwrap_or_default().to_string())
     }
 
@@ -111,7 +115,7 @@ impl TestWindow {
         });
     }
 
-    fn shows(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
+    fn shows(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) -> bool {
         self.update(cx, |window, _| window.try_find(id).is_some())
     }
 
