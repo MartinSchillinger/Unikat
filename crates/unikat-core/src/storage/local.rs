@@ -36,7 +36,8 @@ const PIECE: usize = 256 * 1024;
 /// opened, so looking at a picture before deleting its copy is enough.
 ///
 /// Links are reported and not followed. Trash folders are left out: a deleted
-/// file must not count as the copy that stays.
+/// file must not count as the copy that stays. Libraries of the Photos app are
+/// reported and not searched, even if the folder is one or lies in one.
 #[derive(Debug, Clone)]
 pub struct LocalStorage(Arc<Folder>);
 
@@ -412,6 +413,13 @@ fn is_placeholder(metadata: &Metadata) -> bool {
     }
 }
 
+/// Whether a folder is a library of Photos, or of iPhoto before it. macOS shows
+/// it as one file, but it can also lie on a drive that another system reads.
+fn is_photo_library(name: &str) -> bool {
+    const ENDINGS: [&str; 3] = ["photoslibrary", "photolibrary", "migratedphotolibrary"];
+    name.rsplit_once('.').is_some_and(|(_, ending)| ENDINGS.iter().any(|known| known.eq_ignore_ascii_case(ending)))
+}
+
 /// Before macOS 14, iCloud leaves a small `.photo.jpg.icloud` in place of
 /// `photo.jpg` when that is only in the cloud.
 fn icloud_name(name: &str) -> Option<&str> {
@@ -432,6 +440,8 @@ impl Walk<'_> {
         let before = drive(root)?;
         if excluded.contain("") {
             self.unchecked(String::new(), Reason::Excluded);
+        } else if root.iter().any(|name| name.to_str().is_some_and(is_photo_library)) {
+            self.unchecked(String::new(), Reason::PhotoLibrary);
         } else {
             let mut folders = vec![(root.clone(), String::new())];
             while let Some((folder, path)) = folders.pop() {
@@ -494,6 +504,9 @@ impl Walk<'_> {
         }
         if kind.is_symlink() {
             return unchecked(path, Reason::Link);
+        }
+        if kind.is_dir() && is_photo_library(name) {
+            return unchecked(path, Reason::PhotoLibrary);
         }
         if kind.is_dir() {
             return Ok((!trash::is_trash(name, &entry.path())).then_some(Next::Folder));

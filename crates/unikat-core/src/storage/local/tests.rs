@@ -128,6 +128,25 @@ async fn trash_folders_are_left_out() {
     assert_eq!((paths(&files), unchecked), (vec!["a.jpg"], vec![]));
 }
 
+/// Deleting a file inside would damage the library.
+#[tokio::test]
+async fn photo_libraries_are_named_but_not_searched() {
+    let setup = Setup::new();
+    for path in
+        ["a.jpg", "Bilder/Fotos.photoslibrary/originals/0/b.jpg", "Alt.PhotoLibrary/c.jpg", "photolibrary/d.jpg"]
+    {
+        setup.write(path, "photo");
+    }
+    let (files, libraries) = list(&setup.open().await).await;
+    assert_eq!(paths(&files), ["a.jpg", "photolibrary/d.jpg"]);
+    let expected = ["Alt.PhotoLibrary", "Bilder/Fotos.photoslibrary"].map(|path| unchecked(path, Reason::PhotoLibrary));
+    assert_eq!(libraries, expected);
+    for inside in ["Bilder/Fotos.photoslibrary", "Bilder/Fotos.photoslibrary/originals"] {
+        let storage = LocalStorage::open(setup.path(inside), &[]).await.unwrap();
+        assert_eq!(list(&storage).await, (vec![], vec![unchecked("", Reason::PhotoLibrary)]), "{inside}");
+    }
+}
+
 #[tokio::test]
 async fn a_folder_that_is_gone_is_an_error_and_not_empty() {
     let setup = Setup::new();

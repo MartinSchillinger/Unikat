@@ -91,6 +91,9 @@ pub enum Reason {
     /// in it, so that a search can tell a folder it left out from one that
     /// does not exist.
     Excluded,
+    /// A library of the Photos app of macOS, with all that is in it. Deleting
+    /// a file inside would damage the library, so it is not searched.
+    PhotoLibrary,
     /// It could not be read, for this reason.
     Unreadable(String),
 }
