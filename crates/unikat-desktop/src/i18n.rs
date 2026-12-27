@@ -206,7 +206,7 @@ mod tests {
 
     /// A value for every argument a translation takes.
     const ARGS: &[(&str, &str)] =
-        &[("name", "n"), ("details", "d"), ("file", "settings.damaged.json"), ("version", "1.2.3")];
+        &[("count", "2"), ("name", "n"), ("details", "d"), ("file", "settings.damaged.json"), ("version", "1.2.3")];
 
     #[test]
     fn every_message_formats_without_errors() {

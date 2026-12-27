@@ -4,7 +4,9 @@
 //! files belongs in `unikat-core`.
 
 pub mod a11y;
+pub mod accounts;
 pub mod assets;
+pub mod background;
 pub mod commands;
 pub mod i18n;
 pub mod language;
@@ -34,6 +36,7 @@ pub fn init(cx: &mut App, settings: &SettingsFile) {
     cx.set_global(settings.clone());
     cx.set_global(settings.load::<theme::AppearanceSetting>());
     language::init(settings, cx);
+    accounts::init(settings.load(), cx);
     commands::init(cx);
 }
 
@@ -54,6 +57,7 @@ pub fn open_main_window(cx: &mut App) {
         Ok(_) => {
             tracing::info!("the window is open");
             cx.update(report_problems);
+            cx.update(accounts::check);
         }
         Err(error) => {
             // Without a window nothing is left that could end Unikat.
