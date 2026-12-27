@@ -18,6 +18,40 @@ pub enum Error {
     /// alone; only the user can decide to delete it for good.
     #[error("{0} cannot go to a trash")]
     NoTrash(String),
+
+    /// The storage hands out something else than what it says it has. OneDrive
+    /// does so for Live Photos, whose video part is missing in a download.
+    #[error("{0} is not handed out as it is stored")]
+    NotWhole(String),
+
+    /// The server cannot be reached or stopped answering.
+    #[error("no connection: {0}")]
+    Offline(String),
+
+    /// The server answered, but did not do what it was asked for.
+    #[error("the server refused: {0}")]
+    Refused(String),
+
+    /// The account has to be signed in to again.
+    #[error("the account is signed out")]
+    SignedOut,
+
+    /// The user did not allow Unikat to use the account.
+    #[error("access was not allowed")]
+    Declined,
+
+    /// The organization of the account lets only its administrators allow
+    /// apps. They can do that at this address.
+    #[error("an administrator has to allow Unikat first")]
+    AdminConsent(url::Url),
+
+    /// The system's keychain did not do what it was asked for.
+    #[error("the keychain failed: {0}")]
+    Secrets(String),
+
+    /// Something in Unikat itself went wrong.
+    #[error("internal error: {0}")]
+    Internal(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

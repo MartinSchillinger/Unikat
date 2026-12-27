@@ -1,4 +1,5 @@
-//! The settings: appearance, language, the version and updates.
+//! The settings: OneDrive accounts, appearance, language, the version and
+//! updates.
 
 use super::*;
 use crate::i18n::{I18n, t_args};
@@ -43,6 +44,7 @@ impl MainWindow {
             .py_5()
             .max_w(px(640.))
             .child(heading(t(cx, "settings-title")))
+            .child(accounts::render(cx))
             .child(group("appearance", t(cx, "appearance-title"), looks.into(), cx))
             .child(group("language", t(cx, "language-title"), languages, cx))
             .child(card("about", Role::Group, t(cx, "about-title"), [about.into_any_element()], cx))

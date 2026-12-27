@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::{App, Global};
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::i18n::t_args;
@@ -36,6 +37,12 @@ pub struct Section(Map<String, Value>);
 impl Section {
     pub fn set(&mut self, key: &str, value: impl Into<Value>) {
         self.0.insert(key.to_owned(), value.into());
+    }
+
+    /// The value in the form `T` is saved in. An error means that there is
+    /// one in another form.
+    pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<Result<T, serde_json::Error>> {
+        self.0.get(key).map(|value| T::deserialize(value))
     }
 
     pub fn text(&self, key: &str) -> Option<&str> {

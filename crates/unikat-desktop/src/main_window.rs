@@ -1,6 +1,7 @@
 //! The window: a sidebar on the left, and next to it a search with its
 //! steps, the rule sets or the settings.
 
+mod accounts;
 mod settings;
 mod sidebar;
 pub mod updates;
@@ -13,6 +14,7 @@ use gpui_kit::{
 };
 
 use crate::a11y::Pressable;
+use crate::accounts::Accounts;
 use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings};
 use crate::i18n::t;
 use crate::update::InstallKind;
@@ -78,6 +80,7 @@ pub struct MainWindow {
     updates: Entity<Updates>,
     _appearance: Subscription,
     _updates: Subscription,
+    _accounts: Subscription,
 }
 
 impl MainWindow {
@@ -93,6 +96,7 @@ impl MainWindow {
             // The settings show them too.
             _updates: cx.observe(&updates, |_, _, cx| cx.notify()),
             updates,
+            _accounts: cx.observe_global::<Accounts>(|_, cx| cx.notify()),
         }
     }
 
