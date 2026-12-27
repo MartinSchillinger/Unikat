@@ -1,0 +1,252 @@
+//! A storage in memory, for tests of everything built on [`Storage`].
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use futures_util::future::BoxFuture;
+use jiff::Timestamp;
+
+use super::{Checksum, ChecksumKind, FileEntry, Found, Storage, Unchecked};
+use crate::{Error, Result};
+
+#[derive(Debug, Clone)]
+struct File {
+    content: Vec<u8>,
+    modified: Timestamp,
+    version: u64,
+}
+
+#[derive(Debug, Default)]
+struct Contents {
+    files: BTreeMap<String, File>,
+    unchecked: Vec<Unchecked>,
+    trashed: Vec<String>,
+    writes: u64,
+}
+
+/// Files that exist only in memory, by their paths.
+#[derive(Debug)]
+pub struct MemoryStorage {
+    contents: Mutex<Contents>,
+    has_trash: bool,
+}
+
+impl Default for MemoryStorage {
+    fn default() -> Self {
+        Self { contents: Mutex::default(), has_trash: true }
+    }
+}
+
+impl MemoryStorage {
+    /// A place like many network drives.
+    pub fn without_trash() -> Self {
+        Self { has_trash: false, ..Self::default() }
+    }
+
+    /// Adds a file or changes it, as another program would.
+    pub fn write(&self, path: &str, content: &[u8], modified: Timestamp) {
+        let mut contents = self.contents();
+        contents.writes += 1;
+        let version = contents.writes;
+        contents.files.insert(path.to_owned(), File { content: content.to_vec(), modified, version });
+    }
+
+    /// Removes a file, as another program would.
+    pub fn remove(&self, path: &str) {
+        self.contents().files.remove(path);
+    }
+
+    /// Adds something that [`Storage::list`] cannot compare.
+    pub fn add_unchecked(&self, unchecked: Unchecked) {
+        self.contents().unchecked.push(unchecked);
+    }
+
+    /// The paths of the files that are there.
+    pub fn paths(&self) -> Vec<String> {
+        self.contents().files.keys().cloned().collect()
+    }
+
+    /// The paths of the files in the trash, in the order they went there.
+    pub fn trashed(&self) -> Vec<String> {
+        self.contents().trashed.clone()
+    }
+
+    fn contents(&self) -> MutexGuard<'_, Contents> {
+        self.contents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Contents {
+    /// The file, if it is still the one that was found.
+    fn unchanged(&self, file: &FileEntry) -> Result<&File> {
+        let now = self.files.get(&file.id).ok_or_else(|| Error::Gone(file.path.clone()))?;
+        if now.version.to_string() == file.version { Ok(now) } else { Err(Error::Changed(file.path.clone())) }
+    }
+}
+
+/// Not the real algorithms: a checksum here holds the length and the first
+/// bytes, so that a failed test shows what it was made of.
+fn checksum(content: &[u8], kind: ChecksumKind) -> Checksum {
+    fn fill<const N: usize>(content: &[u8]) -> [u8; N] {
+        let mut sum = [0; N];
+        let length = (content.len() as u64).to_le_bytes();
+        for (to, from) in sum.iter_mut().zip(length.iter().chain(content)) {
+            *to = *from;
+        }
+        for (i, byte) in content.iter().enumerate().skip(N - length.len()) {
+            sum[i % N] ^= byte.rotate_left((i % 8) as u32);
+        }
+        sum
+    }
+    match kind {
+        ChecksumKind::QuickXor => Checksum::QuickXor(fill(content)),
+        ChecksumKind::Blake3 => Checksum::Blake3(fill(content)),
+    }
+}
+
+impl Storage for MemoryStorage {
+    fn has_trash(&self) -> bool {
+        self.has_trash
+    }
+
+    fn list<'a>(&'a self, report: &'a (dyn Fn(Found) + Send + Sync)) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (files, unchecked) = {
+                let contents = self.contents();
+                (contents.files.clone(), contents.unchecked.clone())
+            };
+            for (path, file) in files {
+                report(Found::File(FileEntry {
+                    id: path.clone(),
+                    path,
+                    size: file.content.len() as u64,
+                    modified: file.modified,
+                    version: file.version.to_string(),
+                    checksum: None,
+                }));
+            }
+            unchecked.into_iter().map(Found::Unchecked).for_each(report);
+            Ok(())
+        })
+    }
+
+    fn checksum<'a>(&'a self, file: &'a FileEntry, kind: ChecksumKind) -> BoxFuture<'a, Result<Checksum>> {
+        Box::pin(async move { Ok(checksum(&self.contents().unchanged(file)?.content, kind)) })
+    }
+
+    fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.contents().unchanged(file).map(|_| ()) })
+    }
+
+    fn trash<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut contents = self.contents();
+            contents.unchanged(file)?;
+            if !self.has_trash {
+                return Err(Error::NoTrash(file.path.clone()));
+            }
+            contents.files.remove(&file.id);
+            contents.trashed.push(file.path.clone());
+            Ok(())
+        })
+    }
+
+    fn delete_forever<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut contents = self.contents();
+            contents.unchanged(file)?;
+            contents.files.remove(&file.id);
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Reason;
+
+    async fn list(storage: &dyn Storage) -> (Vec<FileEntry>, Vec<Unchecked>) {
+        let found = Mutex::new((Vec::new(), Vec::new()));
+        storage
+            .list(&|item| {
+                let mut found = found.lock().unwrap();
+                match item {
+                    Found::File(file) => found.0.push(file),
+                    Found::Unchecked(unchecked) => found.1.push(unchecked),
+                }
+            })
+            .await
+            .unwrap();
+        found.into_inner().unwrap()
+    }
+
+    #[tokio::test]
+    async fn lists_files_and_what_cannot_be_compared() {
+        let storage = MemoryStorage::default();
+        storage.write("2024/strand.jpg", b"sand", Timestamp::UNIX_EPOCH);
+        let locked = Unchecked { path: "2024/tresor".into(), reason: Reason::Unreadable("locked".into()) };
+        storage.add_unchecked(locked.clone());
+        let (files, unchecked) = list(&storage).await;
+        assert_eq!((files[0].name(), files[0].size), ("strand.jpg", 4));
+        assert_eq!(unchecked, [locked]);
+    }
+
+    #[tokio::test]
+    async fn equal_content_has_equal_checksums() {
+        let storage = MemoryStorage::default();
+        let long = [7; 100];
+        let mut other = long;
+        other[90] = 8;
+        for (path, content) in [("a", &long), ("b", &long), ("c", &other)] {
+            storage.write(path, content, Timestamp::UNIX_EPOCH);
+        }
+        let (files, _) = list(&storage).await;
+        for kind in [ChecksumKind::QuickXor, ChecksumKind::Blake3] {
+            let mut sums = Vec::new();
+            for file in &files {
+                sums.push(storage.checksum(file, kind).await.unwrap());
+            }
+            assert_eq!(sums[0], sums[1]);
+            assert_ne!(sums[0], sums[2]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_changed_or_went_is_left_alone() {
+        let storage = MemoryStorage::default();
+        storage.write("a.jpg", b"old", Timestamp::UNIX_EPOCH);
+        let file = list(&storage).await.0.remove(0);
+        // Same size and date, but another content.
+        storage.write("a.jpg", b"new", Timestamp::UNIX_EPOCH);
+        assert!(matches!(storage.verify(&file).await, Err(Error::Changed(_))));
+        assert!(matches!(storage.checksum(&file, ChecksumKind::Blake3).await, Err(Error::Changed(_))));
+        assert!(matches!(storage.trash(&file).await, Err(Error::Changed(_))));
+        assert!(matches!(storage.delete_forever(&file).await, Err(Error::Changed(_))));
+        assert_eq!(storage.paths(), ["a.jpg"]);
+        storage.remove("a.jpg");
+        assert!(matches!(storage.trash(&file).await, Err(Error::Gone(_))));
+    }
+
+    #[tokio::test]
+    async fn without_a_trash_a_file_goes_only_for_good_and_on_request() {
+        let storage = MemoryStorage::without_trash();
+        assert!(!storage.has_trash());
+        storage.write("a.jpg", b"a", Timestamp::UNIX_EPOCH);
+        let file = list(&storage).await.0.remove(0);
+        assert!(matches!(storage.trash(&file).await, Err(Error::NoTrash(_))));
+        assert_eq!(storage.paths(), ["a.jpg"]);
+        storage.delete_forever(&file).await.unwrap();
+        assert!(storage.paths().is_empty() && storage.trashed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_trash_takes_files() {
+        let storage = MemoryStorage::default();
+        storage.write("a.jpg", b"a", Timestamp::UNIX_EPOCH);
+        let file = list(&storage).await.0.remove(0);
+        storage.trash(&file).await.unwrap();
+        assert!(storage.paths().is_empty());
+        assert_eq!(storage.trashed(), ["a.jpg"]);
+    }
+}

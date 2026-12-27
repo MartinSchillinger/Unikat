@@ -1,0 +1,24 @@
+# cargo-audit configuration: https://docs.rs/cargo-audit
+# Each ignored advisory needs a reason, and says when to look at it again.
+
+[advisories]
+ignore = [
+    # Unmaintained, no known vulnerability. All pulled in transitively by GPUI;
+    # revisit when GPUI and gpui-component update their dependencies.
+    "RUSTSEC-2024-0436", # paste: proc-macro used by gpui-component
+    "RUSTSEC-2026-0192", # ttf-parser: font parsing in gpui/fontdb
+    "RUSTSEC-2026-0370", # zvariant: merged into zbus 6, used by zbus 5 (accesskit, ashpd)
+    "RUSTSEC-2026-0371", # zbus_names: same as above
+    "RUSTSEC-2026-0372", # zvariant_derive: same as above
+    # A vulnerability in zbus before 6.9. GPUI pulls in zbus 5, which has no
+    # fixed version, for screen readers (accesskit) and file dialogs (ashpd)
+    # on Linux. Only programs of the same user can use the flaw, and only to
+    # cut these two off until Unikat is started again. Remove this as soon as
+    # accesskit and ashpd use zbus 6.
+    "RUSTSEC-2026-0724",
+]
+informational_warnings = ["unmaintained", "unsound", "notice"]
+
+[output]
+deny = ["warnings"]
+quiet = false
