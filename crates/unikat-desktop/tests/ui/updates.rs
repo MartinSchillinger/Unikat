@@ -1,7 +1,7 @@
 //! The search for updates, against a release channel on this computer.
 
 #[path = "../common/mod.rs"]
-mod common;
+pub(super) mod common;
 
 use gpui_kit::TestAppContext;
 use unikat_desktop::main_window::updates::Activity;
@@ -10,14 +10,14 @@ use unikat_desktop::update::{self, InstallKind, UpdateSource};
 use super::TestWindow;
 
 impl TestWindow {
-    fn activity(&self, cx: &mut TestAppContext) -> Activity {
+    pub(super) fn activity(&self, cx: &mut TestAppContext) -> Activity {
         cx.update(|cx| self.main.read(cx).updates().read(cx).activity().clone())
     }
 }
 
 /// A release channel that offers `version` with `package`, and the source
 /// that points a copy of version 0.4.0 to it. It ends with the runtime.
-fn release_channel(version: &str, package: &'static [u8]) -> (tokio::runtime::Runtime, UpdateSource) {
+pub(super) fn release_channel(version: &str, package: &'static [u8]) -> (tokio::runtime::Runtime, UpdateSource) {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let server = runtime.block_on(common::server(version, package));
     let mut source = common::source(&server, "0.4.0", common::TEST_KEY);

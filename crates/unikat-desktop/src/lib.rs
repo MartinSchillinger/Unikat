@@ -9,6 +9,8 @@ pub mod assets;
 pub mod background;
 pub mod commands;
 pub mod controls;
+pub mod deletion;
+pub mod export;
 pub mod folder_picker;
 pub mod format;
 pub mod i18n;
@@ -66,6 +68,7 @@ pub fn open_main_window(cx: &mut App) {
             tracing::info!("the window is open");
             cx.update(report_problems);
             cx.update(accounts::check);
+            cx.update(deletion::report_interrupted);
         }
         Err(error) => {
             // Without a window nothing is left that could end Unikat.

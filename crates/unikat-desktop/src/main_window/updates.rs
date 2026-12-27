@@ -21,6 +21,8 @@ pub enum Activity {
 }
 
 pub struct Updates {
+    /// Installing ends Unikat, so it has to wait for this.
+    deletion: Entity<Deletion>,
     /// Whether Unikat installs an update itself. Tests change it.
     pub kind: InstallKind,
     /// A version newer than this one.
@@ -34,7 +36,8 @@ pub struct Updates {
 
 impl Updates {
     /// Looks for updates soon and then regularly, if there is a source.
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(deletion: Entity<Deletion>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&deletion, |_, _, cx| cx.notify()).detach();
         let regularly = cx.has_global::<UpdateSource>().then(|| {
             cx.spawn(async move |this, cx| {
                 let mut wait = update::FIRST_CHECK_DELAY;
@@ -48,6 +51,7 @@ impl Updates {
             })
         });
         Self {
+            deletion,
             kind: InstallKind::detect(),
             found: None,
             postponed: false,
@@ -121,9 +125,11 @@ impl Updates {
             cx.open_url(update::RELEASES_URL);
             return;
         }
-        if self.activity == Activity::Installing {
+        // On Windows the setup ends Unikat at once, in the middle of a file.
+        if self.activity == Activity::Installing || self.deletion.read(cx).is_busy() {
             return;
         }
+        self.deletion.update(cx, |deletion, _| deletion.set_held(true));
         // A check that is still running is given up: `work` is replaced.
         tracing::info!(version = %found.version, "updating");
         self.activity = Activity::Installing;
@@ -146,6 +152,7 @@ impl Updates {
                 Err(error) => {
                     tracing::warn!(%error, "the update failed");
                     this.activity = Activity::InstallFailed(error);
+                    this.deletion.update(cx, |deletion, _| deletion.set_held(false));
                     cx.notify();
                 }
             })
@@ -157,6 +164,9 @@ impl Updates {
     /// What the user should know, in words.
     fn message(&self, cx: &App) -> Option<SharedString> {
         let version = self.found.as_ref().map(|found| found.version.as_str());
+        if version.is_some() && self.waits(cx) {
+            return Some(t(cx, "run-update-waits"));
+        }
         Some(match (&self.activity, version) {
             (Activity::Installing, Some(version)) => t_args(cx, "update-installing", &[("version", version)]),
             (Activity::InstallFailed(error), _) => t_args(cx, "update-failed", &[("details", error)]),
@@ -179,7 +189,13 @@ impl Updates {
             (_, Activity::InstallFailed(_)) => "update-retry",
             _ => "update-install",
         };
-        Some(Button::new(id).primary().label(t(cx, label)).on_click(cx.listener(|this, _, _, cx| this.install(cx))))
+        let install = Button::new(id).primary().label(t(cx, label)).disabled(self.waits(cx));
+        Some(install.on_click(cx.listener(|this, _, _, cx| this.install(cx))))
+    }
+
+    /// Whether an update cannot be installed because files are deleted.
+    fn waits(&self, cx: &App) -> bool {
+        self.kind != InstallKind::Manual && self.deletion.read(cx).is_busy()
     }
 }
 

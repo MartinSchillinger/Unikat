@@ -77,6 +77,12 @@ pub fn date(at: Timestamp, cx: &App) -> SharedString {
     at.to_zoned_datetime(TimeZone::system()).strftime(style(cx).date).to_string().into()
 }
 
+/// The same with the time.
+pub fn date_time(at: Timestamp, cx: &App) -> SharedString {
+    let format = format!("{} %H:%M", style(cx).date);
+    at.to_zoned_datetime(TimeZone::system()).strftime(&format).to_string().into()
+}
+
 /// What a place is called: its folder, and in OneDrive the account as well.
 pub fn place(place: &Place, cx: &App) -> SharedString {
     match place {
