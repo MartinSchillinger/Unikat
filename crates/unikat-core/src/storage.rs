@@ -72,6 +72,15 @@ pub enum Reason {
     NoChecksum,
     /// The name is no valid text.
     Name,
+    /// It changed or went while the search was running.
+    Changed,
+    /// A link to a file or folder. What it points to lies elsewhere and is
+    /// not followed.
+    Link,
+    /// A folder that the rules leave out. It is reported once, without what is
+    /// in it, so that a search can tell a folder it left out from one that
+    /// does not exist.
+    Excluded,
     /// It could not be read, for this reason.
     Unreadable(String),
 }
@@ -84,6 +93,11 @@ pub struct Unchecked {
     pub path: String,
     pub reason: Reason,
 }
+
+/// Names a file itself, whichever way leads to it. Two entries with the same
+/// identity are one file and never two copies, even from two storages.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FileIdentity(pub String);
 
 /// What [`Storage::list`] comes across.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +124,16 @@ pub trait Storage: Send + Sync {
     /// [`Error::Changed`](crate::Error::Changed) if that is not the content
     /// `file` was found with.
     fn checksum<'a>(&'a self, file: &'a FileEntry, kind: ChecksumKind) -> BoxFuture<'a, Result<Checksum>>;
+
+    /// Which file this is, whichever way led to it. It is only asked for files
+    /// that seem to be copies, so it may open the file. An error means that it
+    /// cannot be told, and then nothing is deleted.
+    ///
+    /// The default is right where [`FileEntry::id`] is the same for every way
+    /// to a file.
+    fn identity<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<FileIdentity>> {
+        Box::pin(std::future::ready(Ok(FileIdentity(file.id.clone()))))
+    }
 
     /// Whether the file is still there as it was found:
     /// [`Error::Changed`](crate::Error::Changed) or
