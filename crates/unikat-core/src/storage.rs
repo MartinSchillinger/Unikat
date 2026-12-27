@@ -11,6 +11,7 @@
 //!
 //! [`Error::Changed`]: crate::Error::Changed
 
+pub mod local;
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory;
 
@@ -59,6 +60,15 @@ pub enum ChecksumKind {
 pub enum Checksum {
     QuickXor([u8; 20]),
     Blake3([u8; 32]),
+}
+
+impl Checksum {
+    pub fn kind(self) -> ChecksumKind {
+        match self {
+            Checksum::QuickXor(_) => ChecksumKind::QuickXor,
+            Checksum::Blake3(_) => ChecksumKind::Blake3,
+        }
+    }
 }
 
 /// Why a file could not be compared. It is listed for the user, and never

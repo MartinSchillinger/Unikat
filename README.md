@@ -6,7 +6,8 @@ one of two folders lacks, and copies or moves them if you want.
 
 **Unikat is at its beginning.** So far there is the window with its
 navigation, the settings for language and appearance, and the core that the
-search will build on. It does not search or delete anything yet.
+search will build on. The core can already list, check and delete the files of
+local folders, but nothing in the window uses that yet.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 
@@ -54,6 +55,11 @@ RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --locked
 cargo test --workspace --locked
 scripts/check-start.sh    # Linux: opens the real window on a virtual display
 ```
+
+On Windows and macOS, the tests for the real trash are skipped, because they
+put a file into yours and take it out again. CI runs them with
+`cargo test --workspace --locked -- --ignored real_trash`; on Windows, one of
+them needs an administrator.
 
 ## Settings and logs
 

@@ -13,15 +13,29 @@ publish = false
 test-support = []
 
 [dependencies]
+blake3.workspace = true
 dirs.workspace = true
+file-id.workspace = true
+futures-channel.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+trash.workspace = true
+
 [dev-dependencies]
 serde_json.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 
 [lints]
