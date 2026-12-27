@@ -156,6 +156,7 @@ found-folder-filter = Filter folders
 found-no-folders = No folders
 found-top = Top folder
 found-duplicates-count = { $count } duplicate, { $size }
+found-same-only = Nothing to delete
 found-open-count = { $count } to decide
 found-file = File
 found-folder = Folder

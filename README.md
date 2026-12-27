@@ -4,9 +4,12 @@ Unikat finds files with identical content, in folders on your computer and in
 OneDrive, and removes the copies by rules you set. It also shows which files
 one of two folders lacks, and copies or moves them if you want.
 
-**Unikat is at its beginning.** So far you can sign in to OneDrive accounts,
-choose the places for a search, and set, save and reuse the rules for it. The
-search itself is still missing: Unikat does not search or delete anything yet.
+**Unikat is at its beginning.** So far it searches two places or one folder and
+lists the duplicates by folder. You see which copy the rules keep and can decide
+otherwise for each file. What could not be checked is listed with the reason. If
+you want OneDrive files compared byte by byte, Unikat first says how much it has
+to download. Rule sets can be saved and reused. Nothing is deleted yet: the dry
+run and what comes after it are still missing.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 

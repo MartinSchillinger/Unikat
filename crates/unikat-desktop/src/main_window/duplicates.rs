@@ -11,7 +11,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Disableable, Sizable};
-use gpui_kit::{EventEmitter, ListAlignment, ListState, UniformListScrollHandle, list, uniform_list};
+use gpui_kit::{EventEmitter, ListAlignment, ListState, UniformListScrollHandle, list, relative, uniform_list};
 use unikat_core::compare::{By, Comparison, Duplicate, FileId, State, Total};
 use unikat_core::names;
 use unikat_core::place::Scope;
@@ -356,7 +356,9 @@ impl DuplicatesPage {
         );
         let name = t(cx, "found-folder-filter");
         div()
-            .w(px(220.))
+            .w(relative(0.28))
+            .min_w(px(160.))
+            .max_w(px(240.))
             .flex_none()
             .min_h_0()
             .flex()
@@ -391,6 +393,8 @@ impl DuplicatesPage {
         let open = folder.open(comparison).to_string();
         let details = if self.show == Show::Open {
             t_args(cx, "found-open-count", &[("count", &open)])
+        } else if folder.redundant == 0 {
+            t(cx, "found-same-only")
         } else {
             let (count, size) = (folder.duplicates.len().to_string(), format::size(folder.redundant, cx));
             t_args(cx, "found-duplicates-count", &[("count", &count), ("size", &size)])
@@ -492,7 +496,8 @@ impl DuplicatesPage {
                         div()
                             .flex()
                             .gap_3()
-                            .px_3()
+                            .pl_3()
+                            .pr_5()
                             .py_2()
                             .bg(theme.secondary)
                             .border_b_1()
@@ -574,13 +579,13 @@ impl DuplicatesPage {
         let small = |id: String, key: &str, cx: &App| {
             let label = t(cx, key);
             let full = format!("{name}: {label}");
-            Button::new(SharedString::from(id)).ghost().xsmall().label(label).accessibility_label(full)
+            Button::new(SharedString::from(id)).link().xsmall().px_0().label(label).accessibility_label(full)
         };
         let buttons = decidable.then(|| {
             div()
                 .flex()
                 .flex_wrap()
-                .gap_1()
+                .gap_3()
                 .when(!keeps_all, |el| {
                     el.child(small(format!("keep-all-{index}"), "found-keep-all", cx).on_click(
                         cx.listener(move |this, _, _, cx| this.run.update(cx, |run, cx| run.keep(index, &all, cx))),
@@ -604,7 +609,9 @@ impl DuplicatesPage {
             .w_full()
             .flex()
             .gap_3()
-            .px_3()
+            .pl_3()
+            // Leaves room for the scrollbar.
+            .pr_5()
             .py_2()
             .border_b_1()
             .border_color(theme.border)
@@ -681,7 +688,7 @@ impl DuplicatesPage {
             .child(
                 div()
                     .min_w_0()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(word))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(word))
                     .child(div().text_xs().child(details))
                     .children(shared.map(|shared| div().text_xs().text_color(theme.warning).child(shared))),
             );
@@ -746,7 +753,8 @@ impl DuplicatesPage {
                         div()
                             .flex()
                             .gap_3()
-                            .px_3()
+                            .pl_3()
+                            .pr_5()
                             .py_2()
                             .bg(theme.secondary)
                             .border_b_1()
@@ -791,7 +799,9 @@ impl DuplicatesPage {
             .w_full()
             .flex()
             .gap_3()
-            .px_3()
+            .pl_3()
+            // Leaves room for the scrollbar.
+            .pr_5()
             .py_2()
             .border_b_1()
             .border_color(theme.border)

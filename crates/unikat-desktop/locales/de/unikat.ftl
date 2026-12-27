@@ -156,6 +156,7 @@ found-folder-filter = Ordner filtern
 found-no-folders = Keine Ordner
 found-top = Oberster Ordner
 found-duplicates-count = { $count } doppelt, { $size }
+found-same-only = Nichts zu löschen
 found-open-count = { $count } zu entscheiden
 found-file = Datei
 found-folder = Ordner

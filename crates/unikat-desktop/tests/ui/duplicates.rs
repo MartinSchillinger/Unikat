@@ -1,7 +1,9 @@
 //! Searching, and deciding about what was found.
 
+use base64::Engine;
 use unikat_core::compare::Comparison;
 use unikat_core::place::Side;
+use unikat_core::quick_xor::QuickXor;
 use wiremock::matchers::path_regex;
 
 use super::*;
@@ -230,6 +232,20 @@ fn a_misspelled_exclusion_is_named(cx: &mut TestAppContext) {
     assert!(window.label(cx, "found-unknown-exclusions").contains("Privtes"));
 }
 
+#[gpui_kit::test]
+fn one_file_with_two_names_is_not_offered_for_deleting(cx: &mut TestAppContext) {
+    let window = TestWindow::open(cx);
+    write(&window, &[("Handy/a.jpg", "sand"), ("Archiv/b.jpg", "rain")]);
+    std::fs::hard_link(window.dir.path().join("Handy/a.jpg"), window.dir.path().join("Archiv/a.jpg")).unwrap();
+    set_up(&window, cx);
+    window.click(cx, "delete-source");
+    search(&window, cx);
+    assert_eq!(window.label(cx, ("found-folder", 0usize)), "Quelle: Oberster Ordner. Nichts zu löschen");
+    assert!(window.label(cx, ("found-row", 0usize)).contains("ein und dieselbe Datei"));
+    click(&window, cx, "copy-0-0");
+    assert_eq!(deleted(&window, cx), [""; 0]);
+}
+
 /// A file in use or without permission is no reason to call others missing.
 #[cfg(unix)]
 #[gpui_kit::test]
@@ -336,30 +352,50 @@ fn an_incomplete_list_is_no_complete_result(cx: &mut TestAppContext) {
     assert!(label.contains("OneDrive privat") && label.contains("nicht vollständig"), "{label}");
 }
 
+/// Two contents of one size that share the checksum of OneDrive, and that
+/// checksum.
+fn colliding() -> (String, String, String) {
+    // Bytes that are 160 apart go into the same place of the checksum.
+    let mut bytes = [b'x'; 200];
+    (bytes[20], bytes[180]) = (b'a', b'b');
+    let one = String::from_utf8(bytes.to_vec()).unwrap();
+    bytes.swap(20, 180);
+    let other = String::from_utf8(bytes.to_vec()).unwrap();
+    let sum = |content: &str| {
+        let mut sum = QuickXor::new();
+        sum.update(content.as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(sum.finish())
+    };
+    assert_eq!(sum(&one), sum(&other));
+    let sum = sum(&one);
+    (one, other, sum)
+}
+
 #[gpui_kit::test]
 fn files_are_downloaded_only_after_the_user_agreed(cx: &mut TestAppContext) {
-    // `c.jpg` only has the same checksum.
-    let files = [("a.jpg", "sand", SAND), ("b.jpg", "sand", SAND), ("c.jpg", "rain", SAND)];
+    let (one, other, sum) = colliding();
+    let files = [("a.jpg", &*one, &*sum), ("b.jpg", &*one, &*sum), ("c.jpg", &*other, &*sum)];
     let (window, microsoft) = onedrive(&files, cx);
     let downloads = |microsoft: &Microsoft| {
         let requests = microsoft.runtime.block_on(microsoft.server.received_requests()).unwrap();
         requests.iter().filter(|request| request.url.path().ends_with("/content")).count()
     };
+    let copies = |window: &TestWindow, cx: &mut TestAppContext| {
+        result(window, cx, |found| found.duplicates().iter().map(|d| d.copies().len()).collect::<Vec<_>>())
+    };
     search_onedrive(&window, cx);
     window.click(cx, "check-bytes");
     search(&window, cx);
-    assert!(window.label(cx, "found-download").contains("3 Dateien mit 12 B"));
+    assert!(window.label(cx, "found-download").contains("3 Dateien mit 600 B"));
     assert!(window.label(cx, ("found-row", 0usize)).contains("Noch nicht Byte für Byte"));
     window.assert_accessible(cx, "before the download");
-    assert_eq!(downloads(&microsoft), 0);
+    assert_eq!((downloads(&microsoft), copies(&window, cx)), (0, vec![3]));
     window.click(cx, "found-download-start");
     wait_until(cx, |cx| !cx.update(|cx| window.main.read(cx).run().unwrap().read(cx).is_confirming()));
     assert!(!window.shows(cx, "found-download"));
-    assert_eq!(downloads(&microsoft), 3);
-    let copies = result(&window, cx, |found| found.duplicates().iter().map(|d| d.copies().len()).collect::<Vec<_>>());
-    // What does not match its checksum was not checked.
-    let unchecked = result(&window, cx, |found| found.unchecked().len());
-    assert!(copies.len() <= 1 && (copies.contains(&2) || unchecked > 0), "{copies:?} {unchecked}");
+    assert_eq!((downloads(&microsoft), copies(&window, cx)), (3, vec![2]));
+    assert_eq!(window.label(cx, "found-unchecked"), "Nicht geprüft 0");
+    assert!(label(&window, cx, "copy-0-0").ends_with(": Behalten?"));
 }
 
 #[gpui_kit::test]
