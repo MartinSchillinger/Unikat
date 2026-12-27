@@ -36,6 +36,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "std", 
 unic-langid = "0.9"
 unicode-normalization = "0.1"
 url = { version = "2", features = ["serde"] }
+windows-registry = "0.101"
 wiremock = "0.6"
 
 [workspace.lints.rust]

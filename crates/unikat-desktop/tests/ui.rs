@@ -9,6 +9,7 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{App, AppContext, Context, Entity, Role, TestAppContext, Window, WindowHandle, px, size};
 use unikat_core::onedrive::{self, OneDrive};
+use unikat_core::rule_sets::RuleSetFile;
 use unikat_core::secrets::{MemorySecrets, SecretStore};
 use unikat_desktop::accounts::{self, Status};
 use unikat_desktop::i18n::I18n;
@@ -18,6 +19,11 @@ use unikat_desktop::settings_file::{self, SettingsFile};
 use unikat_desktop::theme::{Appearance, appearance};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+#[path = "ui/rules.rs"]
+mod rules;
+#[path = "ui/setup.rs"]
+mod setup;
 
 struct TestWindow {
     dir: tempfile::TempDir,
@@ -40,7 +46,7 @@ impl TestWindow {
             cx.set_global(I18n::new("de"));
         });
         let mut main = None;
-        let window = cx.open_window(size(px(1100.), px(860.)), |window: &mut Window, cx: &mut Context<Root>| {
+        let window = cx.open_window(size(px(1100.), px(1400.)), |window: &mut Window, cx: &mut Context<Root>| {
             let view = cx.new(|cx| MainWindow::new(window, cx));
             main = Some(view.clone());
             Root::new(view, window, cx)
@@ -71,6 +77,48 @@ impl TestWindow {
 
     fn label(&self, cx: &mut TestAppContext, id: &'static str) -> String {
         self.update(cx, |window, _| window.find(id).label().unwrap_or_default().to_string())
+    }
+
+    /// Types into a field, instead of what is there.
+    fn type_into(&self, cx: &mut TestAppContext, id: &'static str, text: &str) {
+        self.click(cx, id);
+        self.press(cx, primary("cmd-a", "ctrl-a"));
+        self.update(
+            cx,
+            |window, cx| if text.is_empty() { window.press("backspace", cx) } else { window.input(text, cx) },
+        );
+    }
+
+    /// Chooses an entry of a menu that opens with a button.
+    fn choose(&self, cx: &mut TestAppContext, id: &'static str, entry: &str) {
+        self.update(cx, |window, cx| window.click(id, cx));
+        self.update(cx, |window, cx| {
+            let item = window.within("popup-menu").find_by_label(entry);
+            let item = item.path().last().cloned().unwrap();
+            window.within("popup-menu").click(item, cx);
+        });
+    }
+
+    /// Presses a button of the question that is open.
+    fn answer(&self, cx: &mut TestAppContext, button: &str) {
+        self.update(cx, |window, cx| {
+            let button = window.within("dialog").find_by_label(button);
+            let button = button.path().last().cloned().unwrap();
+            window.within("dialog").click(button, cx);
+        });
+    }
+
+    fn shows(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
+        self.update(cx, |window, _| window.try_find(id).is_some())
+    }
+
+    fn is_chosen(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
+        self.update(cx, |window, _| window.find(id).selected()) == Some(true)
+    }
+
+    /// The saved rule sets, as another Unikat sees them.
+    fn rule_sets(&self) -> RuleSetFile {
+        RuleSetFile::in_folder(self.dir.path())
     }
 
     fn saved(&self) -> SettingsFile {
@@ -164,6 +212,9 @@ fn a_damaged_settings_file_is_reported(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_page_is_accessible(cx: &mut TestAppContext) {
     let window = TestWindow::open_with(ONE_ACCOUNT, cx);
+    window.click(cx, "nav-rules");
+    window.click(cx, "rules-new"); // the form stays open
+    window.click(cx, "new-search");
     for page in ["step-setup", "step-duplicates", "nav-rules", "nav-settings"] {
         window.click(cx, page);
         window.assert_accessible(cx, page);
@@ -172,7 +223,8 @@ fn every_page_is_accessible(cx: &mut TestAppContext) {
 
 impl TestWindow {
     fn assert_accessible(&self, cx: &mut TestAppContext, page: &str) {
-        const OPERABLE: &[Role] = &[Role::Button, Role::RadioButton, Role::Link, Role::Tab];
+        const OPERABLE: &[Role] =
+            &[Role::Button, Role::RadioButton, Role::Link, Role::Tab, Role::CheckBox, Role::TextInput];
         const NAMED: &[Role] = &[
             Role::Navigation,
             Role::RadioGroup,
@@ -180,6 +232,8 @@ impl TestWindow {
             Role::Heading,
             Role::Note,
             Role::Group,
+            Role::List,
+            Role::ListItem,
             Role::Alert,
             Role::Status,
         ];
@@ -191,6 +245,12 @@ impl TestWindow {
                 if path.contains("title-bar") {
                     continue;
                 }
+                // The frame of a text field has the role and name of the editor
+                // inside it, which looking it up by its ID tells.
+                let element = match (element.role(), element.path().last().cloned()) {
+                    (None, Some(id)) => window.find(id),
+                    _ => element,
+                };
                 let role = element.role().unwrap_or_else(|| panic!("no role: {path}"));
                 let named = element.label().is_some_and(|label| !label.trim().is_empty());
                 if OPERABLE.contains(&role) {
@@ -208,10 +268,6 @@ impl TestWindow {
 
     fn toasts(&self, cx: &mut TestAppContext) -> usize {
         self.update(cx, |window, cx| window.notifications(cx).len())
-    }
-
-    fn shows(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
-        self.update(cx, |window, _| window.try_find(id).is_some())
     }
 }
 

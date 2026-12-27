@@ -559,6 +559,27 @@ async fn the_folders_to_choose_from() {
     assert!(matches!(cloud.onedrive.folders(&account, "weg").await, Err(Error::Gone(_))));
 }
 
+#[tokio::test]
+async fn only_own_folders_can_be_searched() {
+    let cloud = Cloud::start().await;
+    cloud.on_top(json!([])).await;
+    let items = [
+        ("Bilder", folder("d1", "Bilder")),
+        ("a.jpg", file("f1", "a.jpg", b"a")),
+        ("Familie", shortcut("Familie", "b!Other", "s1", "folder")),
+    ];
+    for (name, item) in items {
+        cloud.on("GET", &format!("/v1.0/me/drive/root:/{name}"), ok(item)).await;
+    }
+    let account = AccountId(DRIVE.into());
+    for (path, expected) in [("", true), ("Bilder", true), ("a.jpg", false), ("Familie", false)] {
+        assert_eq!(cloud.onedrive.is_folder(&account, path).await.unwrap(), expected, "{path}");
+    }
+    for path in ["weg", "Bilder/.."] {
+        assert!(matches!(cloud.onedrive.is_folder(&account, path).await, Err(Error::Gone(_))), "{path}");
+    }
+}
+
 // Before deleting, and deleting
 
 #[tokio::test]

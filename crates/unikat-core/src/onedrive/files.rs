@@ -151,6 +151,11 @@ async fn find(session: &Session, folder: &str) -> Result<Item> {
     if answer.status == StatusCode::NOT_FOUND { Err(Error::Gone(folder.to_owned())) } else { answer.json() }
 }
 
+/// See [`OneDrive::is_folder`](super::OneDrive::is_folder).
+pub(super) async fn is_folder(session: &Session, path: &str) -> Result<bool> {
+    Ok(find(session, path).await?.is_folder())
+}
+
 /// See [`OneDrive::folders`](super::OneDrive::folders).
 pub(super) async fn folders(session: &Session, folder: &str) -> Result<Vec<String>> {
     let item = find(session, folder).await?;
