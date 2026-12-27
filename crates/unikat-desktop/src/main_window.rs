@@ -6,6 +6,7 @@ mod rules;
 mod settings;
 mod setup;
 mod sidebar;
+pub mod updates;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
@@ -83,12 +84,15 @@ pub struct MainWindow {
     /// The search the user started last.
     search: Option<Search>,
     focus: FocusHandle,
+    updates: gpui_kit::Entity<updates::Updates>,
+    _updates: Subscription,
     _appearance: Subscription,
     _accounts: Subscription,
 }
 
 impl MainWindow {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let updates = cx.new(updates::Updates::new);
         let focus = cx.focus_handle();
         // The shortcuts work from the start, before anything is clicked.
         window.focus(&focus, cx);
@@ -105,9 +109,16 @@ impl MainWindow {
             rules,
             search: None,
             focus,
+            // The settings show them too.
+            _updates: cx.observe(&updates, |_, _, cx| cx.notify()),
+            updates,
             _appearance: theme::follow_system(window, cx),
             _accounts: cx.observe_global::<Accounts>(|_, cx| cx.notify()),
         }
+    }
+
+    pub fn updates(&self) -> &gpui_kit::Entity<updates::Updates> {
+        &self.updates
     }
 
     pub fn page(&self) -> Page {
@@ -210,6 +221,7 @@ impl Render for MainWindow {
             .text_color(theme.foreground)
             .text_sm()
             .children(title_bar::render(window, cx))
+            .child(self.updates.clone())
             .child(
                 div().flex_1().min_h_0().flex().child(self.render_sidebar(window, cx)).child(
                     div()

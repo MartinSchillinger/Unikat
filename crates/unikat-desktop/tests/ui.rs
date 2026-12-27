@@ -1,6 +1,9 @@
 //! UI integration tests: the real window without a display, driven by
 //! simulated clicks and keys.
 
+#[path = "ui/updates.rs"]
+mod updates;
+
 use std::io::{Read, Write};
 use std::sync::Arc;
 

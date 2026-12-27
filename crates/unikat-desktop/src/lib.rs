@@ -20,6 +20,7 @@ pub mod settings_file;
 pub mod theme;
 pub mod title_bar;
 pub mod toast;
+pub mod update;
 
 use gpui_kit::{App, AppContext, Bounds, QuitMode, WindowBounds, WindowOptions, px, size};
 
