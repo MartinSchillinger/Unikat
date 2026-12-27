@@ -97,12 +97,12 @@ impl LocalStorage {
 }
 
 /// Whether nobody waits for the result any more.
-type Stop<'a> = &'a dyn Fn() -> bool;
+pub(crate) type Stop<'a> = &'a dyn Fn() -> bool;
 
 /// Starts a thread for work that blocks. The work has to end soon once it is
 /// told to stop, which happens when the future is dropped. A drive that does
 /// not answer holds up only this thread.
-fn on_thread<T: Send + 'static>(
+pub(crate) fn on_thread<T: Send + 'static>(
     work: impl FnOnce(Stop<'_>) -> Result<T> + Send + 'static,
 ) -> impl Future<Output = Result<T>> + Send {
     let (sender, receiver) = oneshot::channel();

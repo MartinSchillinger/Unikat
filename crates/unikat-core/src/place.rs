@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::names::{is_within, key};
+use crate::storage::local::on_thread;
 
 /// The id of a OneDrive account that is signed in. It names the entry in the
 /// keychain and is no secret itself.
@@ -31,13 +32,13 @@ impl Place {
     }
 
     /// The same place with every link in its path followed, so that
-    /// [`overlap`] sees where it really is. Asks the disk, and fails if a
-    /// local folder is not there.
-    pub fn resolved(&self) -> Result<Self> {
-        Ok(match self {
-            Place::Local { folder } => Place::Local { folder: folder.canonicalize()? },
-            Place::OneDrive { .. } => self.clone(),
-        })
+    /// [`overlap`] sees where it really is. Fails if a local folder is not
+    /// there.
+    pub async fn resolved(&self) -> Result<Self> {
+        match self.clone() {
+            Place::Local { folder } => on_thread(move |_| Ok(Place::Local { folder: folder.canonicalize()? })).await,
+            online => Ok(online),
+        }
     }
 }
 
@@ -48,6 +49,21 @@ pub struct SyncedFolder {
     pub folder: PathBuf,
     /// `None` if it is not certain which account it is. It could be any then.
     pub account: Option<AccountId>,
+}
+
+/// Follows the links in the paths of these folders, like [`Place::resolved`].
+pub(crate) async fn resolved_synced(synced: &[SyncedFolder]) -> Result<Vec<SyncedFolder>> {
+    let mut synced = synced.to_vec();
+    on_thread(move |_| {
+        for synced in &mut synced {
+            // One that is not there any more has no files to protect.
+            if let Ok(folder) = synced.folder.canonicalize() {
+                synced.folder = folder;
+            }
+        }
+        Ok(synced)
+    })
+    .await
 }
 
 /// How two places can be the same files.
@@ -217,15 +233,15 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn a_link_to_a_folder_is_followed() {
+    #[tokio::test]
+    async fn a_link_to_a_folder_is_followed() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("Bilder")).unwrap();
         std::os::unix::fs::symlink(dir.path().join("Bilder"), dir.path().join("Link")).unwrap();
         let place = |name: &str| Place::Local { folder: dir.path().join(name) };
-        let (folder, link) = (place("Bilder").resolved().unwrap(), place("Link").resolved().unwrap());
+        let (folder, link) = (place("Bilder").resolved().await.unwrap(), place("Link").resolved().await.unwrap());
         assert_eq!(overlap(&folder, &link, &[]), Some(Overlap::Folder));
-        assert!(place("gone").resolved().is_err());
+        assert!(place("gone").resolved().await.is_err());
     }
 
     #[test]

@@ -28,7 +28,7 @@ use futures_util::future::join;
 use futures_util::stream;
 
 use crate::names::{self, Folders};
-use crate::place::{Overlap, Place, Scope, Side, SyncedFolder, overlap};
+use crate::place::{Overlap, Place, Scope, Side, SyncedFolder, overlap, resolved_synced};
 use crate::rules::{OneDriveCheck, RuleSet};
 use crate::storage::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Reason, Storage, Unchecked};
 use crate::{Error, Result};
@@ -67,32 +67,25 @@ pub struct Search {
 
 impl Search {
     /// Prepares a search. `open` gives the storage of a place, and `synced`
-    /// names all folders on this computer that are synchronized with OneDrive.
-    ///
-    /// Asks the disk where local folders really are, and fails if one is not
-    /// there.
-    pub fn new(
+    /// names all folders on this computer that are synchronized with OneDrive,
+    /// see [`synced_folders`](crate::onedrive::synced_folders). Fails if a
+    /// local folder is not there.
+    pub async fn new<F: Future<Output = Result<Arc<dyn Storage>>>>(
         scope: &Scope,
         rules: RuleSet,
         synced: &[SyncedFolder],
-        mut open: impl FnMut(&Place) -> Result<Arc<dyn Storage>>,
+        mut open: impl FnMut(Place) -> F,
     ) -> Result<Self> {
-        let mut locate = |place: &Place| -> Result<Location> {
-            let place = place.resolved()?;
-            Ok(Location { storage: open(&place)?, place })
+        let places = match scope {
+            Scope::Two { source, target } => vec![source, target],
+            Scope::One(place) => vec![place],
         };
-        let locations = match scope {
-            Scope::Two { source, target } => vec![locate(source)?, locate(target)?],
-            Scope::One(place) => vec![locate(place)?],
-        };
-        let synced: Vec<SyncedFolder> = synced
-            .iter()
-            .map(|synced| SyncedFolder {
-                // One that is not there any more has no files to protect.
-                folder: synced.folder.canonicalize().unwrap_or_else(|_| synced.folder.clone()),
-                account: synced.account.clone(),
-            })
-            .collect();
+        let mut locations = Vec::new();
+        for place in places {
+            let place = place.resolved().await?;
+            locations.push(Location { storage: open(place.clone()).await?, place });
+        }
+        let synced = resolved_synced(synced).await?;
         let synced = match &locations[..] {
             // Overlapping folders are told apart file by file, by identity.
             [source, target] => overlap(&source.place, &target.place, &synced) == Some(Overlap::Synced),

@@ -1,8 +1,13 @@
+use std::fs;
+use std::future::{Ready, ready};
+use std::path::Path;
+
 use jiff::Timestamp;
 
 use super::*;
 use crate::place::AccountId;
 use crate::rules::{DeleteIn, FileKinds, Keep};
+use crate::storage::local::LocalStorage;
 use crate::storage::memory::MemoryStorage;
 
 /// Two places in memory. They count as two OneDrive accounts, so nothing here
@@ -35,22 +40,27 @@ impl Two {
         self
     }
 
-    fn search(&self) -> Search {
+    async fn search(&self) -> Search {
         let scope = Scope::Two { source: online("a"), target: online("b") };
         Search::new(&scope, self.rules.clone(), &[], |place| {
-            Ok(if *place == online("a") { self.source.clone() } else { self.target.clone() })
+            opened(if place == online("a") { &self.source } else { &self.target })
         })
+        .await
         .unwrap()
     }
 
     async fn run(&self) -> Comparison {
-        self.search().run(&|_| {}).await
+        self.search().await.run(&|_| {}).await
     }
+}
+
+fn opened<S: Storage + 'static>(storage: &Arc<S>) -> Ready<Result<Arc<dyn Storage>>> {
+    ready(Ok(storage.clone()))
 }
 
 async fn within(storage: &Arc<MemoryStorage>, keep: Keep) -> Comparison {
     let rules = RuleSet { keep, ..RuleSet::new("test") };
-    let search = Search::new(&Scope::One(online("a")), rules, &[], |_| Ok(storage.clone())).unwrap();
+    let search = Search::new(&Scope::One(online("a")), rules, &[], |_| opened(storage)).await.unwrap();
     search.run(&|_| {}).await
 }
 
@@ -97,7 +107,7 @@ async fn only_the_content_makes_a_duplicate() {
 async fn progress_ends_when_everything_was_read() {
     let two = two(&[("a", "sand"), ("b", "snow")], &[("a", "sand")]);
     let reports = Mutex::new(Vec::new());
-    two.search().run(&|progress| reports.lock().unwrap().push(progress)).await;
+    two.search().await.run(&|progress| reports.lock().unwrap().push(progress)).await;
     let reports = reports.into_inner().unwrap();
     assert!(reports.contains(&Progress::Listed { side: Side::Source, files: 2 }));
     let all = Total { files: 3, bytes: 12 };
@@ -182,28 +192,26 @@ async fn nothing_goes_where_one_place_is_synced_with_the_other() {
     let dir = tempfile::tempdir().unwrap();
     let two = two(&[("a", "sand")], &[("a", "sand")]).delete_in(DeleteIn::Source);
     let scope = Scope::Two { source: Place::Local { folder: dir.path().into() }, target: online("b") };
-    let search = |account: &str| {
+    let search = async |account: &str| {
         let synced = SyncedFolder { folder: dir.path().into(), account: Some(AccountId(account.into())) };
-        Search::new(&scope, two.rules.clone(), &[synced], |place| {
-            Ok(if place.is_online() { two.target.clone() } else { two.source.clone() })
-        })
-        .unwrap()
+        let open = |place: Place| opened(if place.is_online() { &two.target } else { &two.source });
+        Search::new(&scope, two.rules.clone(), &[synced], open).await.unwrap()
     };
-    let mut found = search("b").run(&|_| {}).await;
+    let mut found = search("b").await.run(&|_| {}).await;
     assert!(found.is_synced());
     let copies = found.duplicates()[0].copies().to_vec();
     assert!(!found.decide(0, &copies[..1]));
     assert!(deleted(&found).is_empty());
     // With another account, these are two copies.
-    assert_eq!(deleted(&search("a").run(&|_| {}).await), ["s:a"]);
+    assert_eq!(deleted(&search("a").await.run(&|_| {}).await), ["s:a"]);
 }
 
-#[test]
-fn a_folder_that_is_not_there_is_an_error() {
+#[tokio::test]
+async fn a_folder_that_is_not_there_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let scope = Scope::One(Place::Local { folder: dir.path().join("gone") });
-    let search = Search::new(&scope, RuleSet::new("test"), &[], |_| Ok(Arc::new(MemoryStorage::default())));
-    assert!(matches!(search.err(), Some(Error::Io(_))));
+    let search = Search::new(&scope, RuleSet::new("test"), &[], |_| opened(&Arc::<MemoryStorage>::default()));
+    assert!(matches!(search.await.err(), Some(Error::Io(_))));
 }
 
 #[tokio::test]
@@ -219,6 +227,50 @@ async fn what_cannot_be_read_is_listed_and_nothing_else_happens_to_it() {
     assert_eq!((show_all(&found, &source.unclear), source.missing.len()), (vec!["s:a".into()], 0));
     assert_eq!(pair.target.as_ref().unwrap().unchecked, 1);
     assert!(!pair.is_same());
+}
+
+/// Compares two folders on this computer, by their names in `dir`.
+async fn on_disk(dir: &Path, source: &str, target: &str) -> Comparison {
+    let place = |name: &str| Place::Local { folder: dir.join(name) };
+    let scope = Scope::Two { source: place(source), target: place(target) };
+    let rules = RuleSet { delete_in: DeleteIn::Source, ..RuleSet::new("test") };
+    let open = async |place: Place| -> Result<Arc<dyn Storage>> {
+        let Place::Local { folder } = place else { panic!("{place:?}") };
+        let storage: Arc<dyn Storage> = Arc::new(LocalStorage::open(folder, &[]).await?);
+        Ok(storage)
+    };
+    let search = Search::new(&scope, rules, &[], open).await.unwrap();
+    search.run(&|_| {}).await
+}
+
+#[tokio::test]
+async fn folders_on_this_computer_are_compared() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, content: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    };
+    write("a/2024/strand.jpg", "sand");
+    write("a/2024/only.jpg", "snow");
+    write("b/2024/other name.jpg", "sand");
+    // One file with two names is no copy.
+    write("a/linked.jpg", "a lagoon");
+    fs::hard_link(dir.path().join("a/linked.jpg"), dir.path().join("b/linked.jpg")).unwrap();
+
+    let found = on_disk(dir.path(), "a", "b").await;
+    assert_eq!(unchecked(&found), []);
+    assert_eq!(deleted(&found), ["s:2024/strand.jpg"]);
+    assert!(found.duplicates().iter().any(|duplicate| duplicate.state() == &State::SameFile));
+    let pair = found.compare_folders(Some("2024"), Some("2024"));
+    assert_eq!(show_all(&found, &pair.source.unwrap().missing), ["s:2024/only.jpg"]);
+
+    // Folders that overlap hold the same files, whichever is the source.
+    for (source, target) in [("a", "a"), ("a", "a/2024"), ("a/2024", "a")] {
+        let found = on_disk(dir.path(), source, target).await;
+        assert!(!found.duplicates().is_empty());
+        assert!(deleted(&found).is_empty(), "{source} {target}");
+    }
 }
 
 /// A storage in which something happens between listing and reading.
@@ -272,7 +324,7 @@ async fn files_that_change_or_go_during_the_search_are_left_out() {
         files.remove("gone");
     }));
     let rules = RuleSet { keep: Keep::InFolder(String::new()), ..RuleSet::new("test") };
-    let search = Search::new(&Scope::One(online("a")), rules, &[], |_| Ok(storage.clone())).unwrap();
+    let search = Search::new(&Scope::One(online("a")), rules, &[], |_| opened(&storage)).await.unwrap();
     let found = search.run(&|_| {}).await;
     assert_eq!(groups(&found), [["s:a", "s:b"]]);
     assert_eq!(unchecked(&found), [("changed", &Reason::Changed), ("gone", &Reason::Changed)]);
@@ -340,7 +392,7 @@ async fn comparing_by_bytes_tells_apart_what_shares_a_checksum() {
     assert_eq!(deleted(&two.run().await), ["s:a", "s:b"]);
 
     two.rules.onedrive_check = OneDriveCheck::Bytes;
-    let search = two.search();
+    let search = two.search().await;
     let mut found = search.run(&|_| {}).await;
     assert_eq!(found.to_download(), Total { files: 4, bytes: 136 });
     let copies = found.duplicates()[0].copies().to_vec();
@@ -359,7 +411,7 @@ async fn comparing_by_bytes_tells_apart_what_shares_a_checksum() {
 async fn a_download_that_fails_confirms_nothing() {
     let mut two = two(&[("a", "sand")], &[("a", "sand")]).delete_in(DeleteIn::Source);
     two.rules.onedrive_check = OneDriveCheck::Bytes;
-    let search = two.search();
+    let search = two.search().await;
     let mut found = search.run(&|_| {}).await;
     two.target.break_file("a");
     search.confirm(&mut found, &|_| {}).await;
