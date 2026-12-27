@@ -62,7 +62,7 @@ pub enum Checksum {
 }
 
 impl Checksum {
-    pub fn kind(&self) -> ChecksumKind {
+    pub fn kind(self) -> ChecksumKind {
         match self {
             Checksum::QuickXor(_) => ChecksumKind::QuickXor,
             Checksum::Blake3(_) => ChecksumKind::Blake3,

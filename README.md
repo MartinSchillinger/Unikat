@@ -5,9 +5,8 @@ OneDrive, and removes the copies by rules you set. It also shows which files
 one of two folders lacks, and copies or moves them if you want.
 
 **Unikat is at its beginning.** So far there is the window with its
-navigation, the settings for language and appearance, and the core that
-compares files and applies the rules. The window does not use that core yet, so
-Unikat does not search or delete anything.
+navigation, the settings for language and appearance, and the core that the
+search will build on. It does not search or delete anything yet.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 
