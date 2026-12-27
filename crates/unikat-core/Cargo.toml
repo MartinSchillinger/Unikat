@@ -32,6 +32,10 @@ tracing.workspace = true
 unicode-normalization.workspace = true
 url.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+wiremock.workspace = true
+
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 rustix.workspace = true
 
@@ -41,10 +45,6 @@ objc2-foundation.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 trash.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
-wiremock.workspace = true
 
 [lints]
 workspace = true
