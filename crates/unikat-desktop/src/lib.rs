@@ -9,6 +9,7 @@ pub mod assets;
 pub mod background;
 pub mod commands;
 pub mod controls;
+pub mod folder_picker;
 pub mod i18n;
 pub mod language;
 pub mod logging;

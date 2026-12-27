@@ -3,21 +3,23 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use futures_util::future::{Either, select};
+use futures_util::future::{Either, join_all, select};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{AppContext, Entity, EventEmitter, Focusable, PathPromptOptions, Task};
-use unikat_core::place::{Place, Scope, Side};
+use unikat_core::place::{AccountId, Place, Scope, Side};
+use unikat_core::rule_sets::typed_folder;
 use unikat_core::rules::RuleSet;
+use unikat_core::{Error, names};
 
 use super::rules::{confirm_discard, render_notices};
 use super::*;
+use crate::accounts::{self, Accounts};
 use crate::controls::{Choice, dropdown, field, problem};
 use crate::i18n;
 use crate::rule_editor::{RuleEditor, Shows};
-use crate::rule_library;
-use crate::{theme::side_colors, toast};
+use crate::{background, folder_picker, rule_library, theme::side_colors, toast};
 
 /// How long a disk may take to answer. A network drive that is gone can
 /// otherwise block for minutes.
@@ -34,38 +36,94 @@ pub struct Search {
 pub struct Start(pub Search);
 
 /// Where a place can be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Location {
     Computer,
+    OneDrive(AccountId),
 }
 
-/// Every location the user can choose. OneDrive accounts go here.
+/// Every location the user can choose.
 fn locations(cx: &App) -> Vec<(Location, SharedString)> {
-    vec![(Location::Computer, t(cx, "place-computer"))]
+    let onedrive = accounts::list(cx).into_iter().map(|account| {
+        // Two accounts can be of the same kind.
+        let label = format!("{} · {}", accounts::name(&account, cx), account.email);
+        (Location::OneDrive(account.id), label.into())
+    });
+    onedrive.chain([(Location::Computer, t(cx, "place-computer"))]).collect()
+}
+
+/// A folder that is there, to tell whether two overlap.
+enum Real {
+    /// Without links on the way.
+    Computer(PathBuf),
+    OneDrive(AccountId, String),
+}
+
+impl Real {
+    fn overlaps(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Real::Computer(a), Real::Computer(b)) => a.starts_with(b) || b.starts_with(a),
+            (Real::OneDrive(a, one), Real::OneDrive(b, two)) => {
+                let (one, two) = (names::key(one), names::key(two));
+                a == b && (names::is_within(&one, &two) || names::is_within(&two, &one))
+            }
+            _ => false,
+        }
+    }
 }
 
 /// One of the places, as far as it is filled in.
 struct PlaceForm {
     location: Location,
-    folder: Entity<InputState>,
-    /// The key of what is wrong with it.
-    problem: Option<&'static str>,
+    /// The folder on this computer and the one in OneDrive. Each stays when
+    /// the user changes to the other location and back.
+    on_computer: Entity<InputState>,
+    in_onedrive: Entity<InputState>,
+    /// What is wrong with it.
+    problem: Option<SharedString>,
 }
 
 impl PlaceForm {
     fn new(window: &mut Window, cx: &mut Context<SetupPage>) -> Self {
-        let folder = cx.new(|cx| i18n::input("place-folder-placeholder", window, cx));
-        cx.subscribe(&folder, |this: &mut SetupPage, folder, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.folder_changed(&folder, cx);
-            }
-        })
-        .detach();
-        Self { location: Location::Computer, folder, problem: None }
+        let mut field = |placeholder| {
+            let folder = cx.new(|cx| i18n::input(placeholder, window, cx));
+            cx.subscribe(&folder, |this: &mut SetupPage, folder, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.folder_changed(&folder, cx);
+                }
+            })
+            .detach();
+            folder
+        };
+        let (on_computer, in_onedrive) = (field("place-folder-placeholder"), field("place-whole-onedrive"));
+        Self { location: Location::Computer, on_computer, in_onedrive, problem: None }
     }
 
-    fn path(&self, cx: &App) -> PathBuf {
-        self.folder.read(cx).value().trim().into()
+    /// The field for the folder at the chosen location.
+    fn folder(&self) -> &Entity<InputState> {
+        match self.location {
+            Location::Computer => &self.on_computer,
+            Location::OneDrive(_) => &self.in_onedrive,
+        }
+    }
+
+    /// The place, or the key of what is missing.
+    fn place(&self, cx: &App) -> Result<Place, &'static str> {
+        let typed = self.folder().read(cx).value();
+        match &self.location {
+            Location::Computer => match PathBuf::from(typed.trim()) {
+                folder if folder.as_os_str().is_empty() => Err("place-missing"),
+                folder if !folder.is_absolute() => Err("place-not-absolute"),
+                folder => Ok(Place::Local { folder }),
+            },
+            Location::OneDrive(account) => {
+                // `/Bilder` is as clear as `Bilder` here, and `/` is the top.
+                let below = typed.trim().trim_start_matches('/');
+                let folder = if below.is_empty() { Some(String::new()) } else { typed_folder(below) };
+                let folder = folder.ok_or("place-not-in-onedrive")?;
+                Ok(Place::OneDrive { account: account.clone(), folder })
+            }
+        }
     }
 }
 
@@ -89,6 +147,7 @@ impl SetupPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| RuleEditor::new(Shows::TwoPlaces, window, cx));
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        cx.observe_global::<Accounts>(Self::accounts_changed).detach();
         let places = [PlaceForm::new(window, cx), PlaceForm::new(window, cx)];
         Self { two: true, places, overlap: false, editor, new_name: None, checking: None }
     }
@@ -102,9 +161,13 @@ impl SetupPage {
                 this.set_two(true, cx);
                 this.new_name = None;
                 for place in &this.places {
-                    place.folder.clone().update(cx, |folder, cx| folder.set_value("", window, cx));
+                    for folder in [&place.on_computer, &place.in_onedrive] {
+                        folder.update(cx, |folder, cx| folder.set_value("", window, cx));
+                    }
                 }
-                this.places.iter_mut().for_each(|place| place.problem = None);
+                for place in &mut this.places {
+                    (place.location, place.problem) = (Location::Computer, None);
+                }
                 this.editor.update(cx, |editor, cx| editor.load(None, window, cx));
                 this.places_changed(cx);
             });
@@ -130,16 +193,35 @@ impl SetupPage {
     fn places_changed(&mut self, cx: &mut Context<Self>) {
         self.checking = None;
         self.overlap = false;
-        let tops = self.in_use().iter().map(|place| place.path(cx)).filter(|path| path.is_absolute()).collect();
+        let tops = self.in_use().iter().filter_map(|place| match place.place(cx) {
+            Ok(Place::Local { folder }) => Some(folder),
+            _ => None,
+        });
+        let tops = tops.collect();
         self.editor.update(cx, |editor, cx| editor.set_tops(tops, cx));
         cx.notify();
     }
 
     fn folder_changed(&mut self, folder: &Entity<InputState>, cx: &mut Context<Self>) {
-        if let Some(place) = self.places.iter_mut().find(|place| place.folder == *folder) {
+        if let Some(place) = self.places.iter_mut().find(|place| place.folder() == folder) {
             place.problem = None;
         }
         self.places_changed(cx);
+    }
+
+    /// An account that is chosen can be removed in the settings.
+    fn accounts_changed(&mut self, cx: &mut Context<Self>) {
+        let known = locations(cx);
+        let gone = |place: &&mut PlaceForm| !known.iter().any(|(location, _)| *location == place.location);
+        let mut any = false;
+        for place in self.places.iter_mut().filter(gone) {
+            (place.location, place.problem) = (Location::Computer, Some(t(cx, "place-account-gone")));
+            any = true;
+        }
+        if any {
+            self.places_changed(cx);
+        }
+        cx.notify(); // an account can be new
     }
 
     fn swap(&mut self, cx: &mut Context<Self>) {
@@ -148,14 +230,26 @@ impl SetupPage {
     }
 
     fn pick_folder(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // The field, not its number: the places can be swapped meanwhile.
+        let folder = self.places[index].folder().clone();
+        if let Location::OneDrive(account) = &self.places[index].location {
+            let start = match self.places[index].place(cx) {
+                Ok(Place::OneDrive { folder, .. }) => folder,
+                _ => String::new(),
+            };
+            let this = cx.entity();
+            folder_picker::open(account.clone(), start, window, cx, move |path, window, cx| {
+                folder.update(cx, |folder, cx| folder.set_value(path, window, cx));
+                this.update(cx, |this, cx| this.folder_changed(&folder, cx));
+            });
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
             prompt: Some(t(cx, "folder-pick")),
         });
-        // The field, not its number: the places can be swapped meanwhile.
-        let folder = self.places[index].folder.clone();
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = toast::chosen(paths, cx).await.and_then(|paths| paths.into_iter().next()) else { return };
             this.update_in(cx, |this, window, cx| match path.to_str() {
@@ -215,57 +309,76 @@ impl SetupPage {
         if self.checking.is_some() {
             return;
         }
-        let two = self.two;
+        let mut places = Vec::new();
         let count = self.in_use().len();
-        let mut complete = true;
         for place in &mut self.places[..count] {
-            let path = place.path(cx);
-            place.problem = match () {
-                () if path.as_os_str().is_empty() => Some("place-missing"),
-                () if !path.is_absolute() => Some("place-not-absolute"),
-                () => None,
-            };
-            complete &= place.problem.is_none();
+            match place.place(cx) {
+                Ok(found) => {
+                    place.problem = None;
+                    places.push(found);
+                }
+                Err(key) => place.problem = Some(t(cx, key)),
+            }
         }
-        complete &= self.editor.update(cx, |editor, cx| editor.complete(window, cx)).is_some();
+        let rules = self.editor.update(cx, |editor, cx| editor.complete(window, cx));
         cx.notify();
-        if !complete {
+        if rules.is_none() || places.len() < count {
             return;
         }
-        let paths: Vec<PathBuf> = self.in_use().iter().map(|place| place.path(cx)).collect();
-        let look = cx.background_spawn({
-            let paths = paths.clone();
-            async move { paths.iter().map(|path| look_at(path)).collect::<Vec<_>>() }
-        });
-        let timeout = cx.background_executor().timer(PATIENCE);
+        let looks = places.iter().map(|place| look_at(place, cx)).collect::<Vec<_>>();
         self.checking = Some(cx.spawn_in(window, async move |this, cx| {
-            let looked = match select(look, timeout).await {
-                Either::Left((looked, _)) => looked,
-                Either::Right(_) => vec![Err("place-no-answer"); count],
-            };
-            this.update_in(cx, |this, window, cx| {
-                this.checking = None;
-                cx.notify();
-                for (place, looked) in this.places.iter_mut().zip(&looked) {
-                    place.problem = looked.as_ref().err().copied();
-                }
-                let Ok(real) = looked.into_iter().collect::<Result<Vec<_>, _>>() else { return };
-                this.overlap = two && (real[0].starts_with(&real[1]) || real[1].starts_with(&real[0]));
-                if this.overlap {
-                    return;
-                }
-                // Read only now, since the rules can be changed meanwhile.
-                let Some(rules) = this.editor.update(cx, |editor, cx| editor.complete(window, cx)) else { return };
-                let mut places = paths.into_iter().map(|folder| Place::Local { folder });
-                let scope = match (places.next(), places.next()) {
-                    (Some(source), Some(target)) => Scope::Two { source, target },
-                    (Some(folder), None) => Scope::One(folder),
-                    (None, _) => return,
-                };
-                cx.emit(Start(Search { scope, rules }));
-            })
-            .ok(); // the window is closed
+            let looked = join_all(looks).await;
+            this.update_in(cx, |this, window, cx| this.looked(places, looked, window, cx)).ok(); // the window is closed
         }));
+    }
+
+    /// Starts the search if every place is there and they are not the same.
+    fn looked(
+        &mut self,
+        places: Vec<Place>,
+        looked: Vec<Result<Real, SharedString>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.checking = None;
+        cx.notify();
+        for (place, looked) in self.places.iter_mut().zip(&looked) {
+            place.problem = looked.as_ref().err().cloned();
+        }
+        let Ok(real) = looked.into_iter().collect::<Result<Vec<_>, _>>() else { return };
+        self.overlap = matches!(&real[..], [source, target] if source.overlaps(target));
+        if self.overlap {
+            return;
+        }
+        // Read only now, since the rules can be changed meanwhile.
+        let Some(rules) = self.editor.update(cx, |editor, cx| editor.complete(window, cx)) else { return };
+        if rules.shared_folders && self.refuse_shared(cx) {
+            return;
+        }
+        let mut places = places.into_iter();
+        let scope = match (places.next(), places.next()) {
+            (Some(source), Some(target)) => Scope::Two { source, target },
+            (Some(folder), None) => Scope::One(folder),
+            (None, _) => return,
+        };
+        cx.emit(Start(Search { scope, rules }));
+    }
+
+    /// Says at which places shared folders cannot be searched although the
+    /// rules ask for it. Returns whether there are any.
+    fn refuse_shared(&mut self, cx: &App) -> bool {
+        let refused: Vec<_> = accounts::list(cx)
+            .into_iter()
+            .filter(|account| !account.shared_access)
+            .map(|account| Location::OneDrive(account.id))
+            .collect();
+        let count = self.in_use().len();
+        let mut any = false;
+        for place in self.places[..count].iter_mut().filter(|place| refused.contains(&place.location)) {
+            place.problem = Some(t(cx, "place-shared-not-allowed"));
+            any = true;
+        }
+        any
     }
 
     fn render_place(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -282,7 +395,8 @@ impl SetupPage {
             let this = cx.entity();
             Choice::new(label, place.location == location, move |_, cx| {
                 this.update(cx, |this, cx| {
-                    this.places[index].location = location;
+                    let place = &mut this.places[index];
+                    (place.location, place.problem) = (location.clone(), None);
                     this.places_changed(cx);
                 })
             })
@@ -298,6 +412,7 @@ impl SetupPage {
             (name("place-location"), name("place-folder"), name("folder-pick"));
         let hint = match place.location {
             Location::Computer => t(cx, "place-computer-info"),
+            Location::OneDrive(_) => t(cx, "place-onedrive-info"),
         };
         div()
             .id(id)
@@ -320,7 +435,10 @@ impl SetupPage {
                     .flex()
                     .gap_2()
                     .child(
-                        div().flex_1().min_w_0().child(Input::new(&place.folder).id(folder_id).aria_label(folder_name)),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(place.folder()).id(folder_id).aria_label(folder_name)),
                     )
                     .child(
                         Button::new(pick_id)
@@ -331,8 +449,8 @@ impl SetupPage {
                             .on_click(cx.listener(move |this, _, window, cx| this.pick_folder(index, window, cx))),
                     ),
             ))
-            .child(match place.problem {
-                Some(key) => problem(format!("{id}-problem"), t(cx, key), cx),
+            .child(match &place.problem {
+                Some(text) => problem(format!("{id}-problem"), text.clone(), cx),
                 None => div().text_xs().child(hint).into_any_element(),
             })
     }
@@ -450,9 +568,49 @@ impl SetupPage {
     }
 }
 
-/// Whether a folder can be searched: its real path, or the key of what is
-/// wrong with it. Can block.
-fn look_at(path: &Path) -> Result<PathBuf, &'static str> {
+/// Looks whether a place can be searched, and says what is wrong if not.
+fn look_at(place: &Place, cx: &App) -> Task<Result<Real, SharedString>> {
+    match place.clone() {
+        Place::Local { folder } => {
+            let look = cx.background_spawn(async move { open(&folder) });
+            let timeout = cx.background_executor().timer(PATIENCE);
+            cx.spawn(async move |cx| {
+                let looked = match select(look, timeout).await {
+                    Either::Left((looked, _)) => looked,
+                    Either::Right(_) => Err("place-no-answer"),
+                };
+                looked.map(Real::Computer).map_err(|key| cx.update(|cx| t(cx, key)))
+            })
+        }
+        Place::OneDrive { account, folder } => {
+            let Some(onedrive) = accounts::onedrive(cx) else {
+                return Task::ready(Err(t(cx, "accounts-unavailable")));
+            };
+            // This has its own limits for how long OneDrive may take.
+            let look = background::run(async move {
+                let real = onedrive.is_folder(&account, &folder).await?;
+                Ok(real.then_some(Real::OneDrive(account, folder)))
+            });
+            cx.spawn(async move |cx| {
+                let error = match look.await {
+                    Ok(Some(real)) => return Ok(real),
+                    Ok(None) => return Err(cx.update(|cx| t(cx, "place-not-own-folder"))),
+                    Err(error) => error,
+                };
+                tracing::info!(%error, "a place in OneDrive cannot be searched");
+                Err(cx.update(|cx| match &error {
+                    Error::Gone(_) => t(cx, "place-gone"),
+                    Error::SignedOut => t(cx, "place-signed-out"),
+                    error => accounts::describe(error, cx),
+                }))
+            })
+        }
+    }
+}
+
+/// The real path of a folder on this computer, or the key of why it cannot be
+/// searched. Can block.
+fn open(path: &Path) -> Result<PathBuf, &'static str> {
     match std::fs::read_dir(path) {
         // Some drives have no real path to tell; then the given one has to do.
         Ok(_) => Ok(path.canonicalize().unwrap_or_else(|_| path.to_owned())),

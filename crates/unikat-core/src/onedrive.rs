@@ -165,6 +165,13 @@ impl OneDrive {
     pub async fn folders(&self, account: &AccountId, folder: &str) -> Result<Vec<String>> {
         files::folders(&self.session(account), folder).await
     }
+
+    /// Whether a path in the account's own OneDrive is a folder that can be
+    /// searched, and not a file or a shortcut to what somebody else has
+    /// shared. [`Error::Gone`] if there is nothing. The top is empty.
+    pub async fn is_folder(&self, account: &AccountId, path: &str) -> Result<bool> {
+        files::is_folder(&self.session(account), path).await
+    }
 }
 
 /// One form for the id of a drive. Those of private accounts are hexadecimal
