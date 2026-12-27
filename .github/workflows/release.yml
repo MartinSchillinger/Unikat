@@ -23,7 +23,9 @@ name: Release
 # published that was not. README.md, "The signing key", says how to make one.
 #
 # Pull requests that change how the packages are built get them built and
-# checked too. They never see the key: a new one signs their packages.
+# checked too. They never see the key: a new one signs their packages. The
+# macOS packages are left out there, because Macs are scarce: to check those,
+# start the workflow by hand on the branch, without "publish".
 on:
   push:
     tags: ["v*"]
@@ -97,10 +99,9 @@ jobs:
       - name: Install cargo-packager
         shell: bash
         run: cargo packager --version 2>/dev/null | grep -q "$PACKAGER_VERSION" || cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
-      # Only on macOS: the checks above cover the other systems. Pull requests
-      # have macos.yml for it.
+      # Only on macOS: the checks above cover the other systems.
       - name: Test
-        if: matrix.test && github.event_name != 'pull_request'
+        if: matrix.test
         run: cargo test --workspace --locked
       - name: Build
         run: cargo build --release --locked -p unikat-desktop --target ${{ matrix.target }}
@@ -186,6 +187,7 @@ jobs:
 
   build-macos:
     name: Build ${{ matrix.target }}
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:

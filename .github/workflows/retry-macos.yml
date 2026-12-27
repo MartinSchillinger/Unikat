@@ -1,12 +1,12 @@
 name: Retry macOS
 
 # GitHub cancels a macOS job when no Mac is free for about 15 minutes. This
-# starts such jobs again, up to six attempts, so that a release gets its macOS
-# packages without anybody watching. A job that ran and failed is not started
-# again. macos.yml is left out, since nothing waits for it.
+# starts such jobs again, up to six attempts, so that tests and releases get
+# their Mac without anybody watching. A job that ran and failed is not started
+# again.
 on:
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, macOS]
     types: [completed]
 
 permissions:
