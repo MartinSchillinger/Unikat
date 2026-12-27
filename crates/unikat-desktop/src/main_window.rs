@@ -1,20 +1,26 @@
 //! The window: a sidebar on the left, and next to it a search with its
 //! steps, the rule sets or the settings.
 
+mod rules;
 mod settings;
+mod setup;
 mod sidebar;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, Context, FocusHandle, FontWeight, IntoElement, ParentElement, Pixels, Render, Role, SharedString,
-    Size, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, FontWeight, IntoElement, ParentElement, Pixels, Render,
+    Role, SharedString, Size, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
 };
 
 use crate::a11y::Pressable;
 use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings};
 use crate::i18n::t;
-use crate::{theme, title_bar};
+use crate::{rule_library, theme, title_bar};
+
+use rules::RulesPage;
+use setup::SetupPage;
+pub use setup::{Search, Start};
 
 /// The smallest the window can be made.
 pub const MIN_SIZE: Size<Pixels> = Size { width: px(900.), height: px(600.) };
@@ -70,6 +76,10 @@ pub enum Page {
 
 pub struct MainWindow {
     page: Page,
+    setup: Entity<SetupPage>,
+    rules: Entity<RulesPage>,
+    /// The search the user started last.
+    search: Option<Search>,
     focus: FocusHandle,
     _appearance: Subscription,
 }
@@ -79,16 +89,45 @@ impl MainWindow {
         let focus = cx.focus_handle();
         // The shortcuts work from the start, before anything is clicked.
         window.focus(&focus, cx);
-        Self { page: Page::Search(Step::Setup), focus, _appearance: theme::follow_system(window, cx) }
+        let setup = cx.new(|cx| SetupPage::new(window, cx));
+        cx.subscribe(&setup, |this, _, Start(search), cx| {
+            this.search = Some(search.clone());
+            this.show(Page::Search(Step::Duplicates), cx);
+        })
+        .detach();
+        let rules = cx.new(|cx| RulesPage::new(window, cx));
+        Self {
+            page: Page::Search(Step::Setup),
+            setup,
+            rules,
+            search: None,
+            focus,
+            _appearance: theme::follow_system(window, cx),
+        }
     }
 
     pub fn page(&self) -> Page {
         self.page
     }
 
+    /// The search the user started last.
+    pub fn search(&self) -> Option<&Search> {
+        self.search.as_ref()
+    }
+
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        if matches!(page, Page::Rules | Page::Search(Step::Setup)) {
+            // Another Unikat may have changed them.
+            rule_library::reload(cx);
+        }
         self.page = page;
         cx.notify();
+    }
+
+    /// Starts over with setting up a search.
+    fn new_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(Page::Search(Step::Setup), cx);
+        self.setup.update(cx, |setup, cx| setup.reset(window, cx));
     }
 
     fn render_search(&self, step: Step, cx: &mut Context<Self>) -> AnyElement {
@@ -138,18 +177,10 @@ impl MainWindow {
                     .border_color(theme.border)
                     .children(tabs),
             )
-            .child(coming(step.icon(), t(cx, step.id()), t(cx, step.purpose()), cx))
-            .into_any_element()
-    }
-
-    fn render_rules(&self, cx: &mut Context<Self>) -> AnyElement {
-        let title = t(cx, "rules-title");
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(div().px_8().pt_5().pb_2().child(heading(title.clone())))
-            .child(coming(IconName::SlidersHorizontal, title, t(cx, "rules-purpose"), cx))
+            .child(match step {
+                Step::Setup => self.setup.clone().into_any_element(),
+                _ => coming(step.icon(), t(cx, step.id()), t(cx, step.purpose()), cx).into_any_element(),
+            })
             .into_any_element()
     }
 }
@@ -158,14 +189,14 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.page {
             Page::Search(step) => self.render_search(step, cx),
-            Page::Rules => self.render_rules(cx),
+            Page::Rules => self.rules.clone().into_any_element(),
             Page::Settings => self.render_settings(cx),
         };
         let theme = cx.theme();
         div()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &NewSearch, _, cx| this.show(Page::Search(Step::Setup), cx)))
+            .on_action(cx.listener(|this, _: &NewSearch, window, cx| this.new_search(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.show(Page::Settings, cx)))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .size_full()

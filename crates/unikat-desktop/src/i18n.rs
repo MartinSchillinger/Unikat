@@ -2,6 +2,8 @@
 //! [`I18n::t`]; nothing is hard-coded in the views.
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
+use gpui_kit::component::input::InputState;
+use gpui_kit::{Context, Window};
 use unic_langid::LanguageIdentifier;
 
 /// A language Unikat is translated into.
@@ -124,6 +126,17 @@ pub fn t_args(cx: &gpui_kit::App, key: &str, args: &[(&str, &str)]) -> gpui_kit:
     cx.global::<I18n>().t_args(key, args).into()
 }
 
+/// A field with a translated placeholder that follows when the user changes
+/// the language.
+pub fn input(key: &'static str, window: &mut Window, cx: &mut Context<InputState>) -> InputState {
+    cx.observe_global_in::<I18n>(window, move |input, window, cx| {
+        let text = t(cx, key);
+        input.set_placeholder(text, window, cx);
+    })
+    .detach();
+    InputState::new(window, cx).placeholder(t(cx, key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,8 +218,14 @@ mod tests {
     }
 
     /// A value for every argument a translation takes.
-    const ARGS: &[(&str, &str)] =
-        &[("name", "n"), ("details", "d"), ("file", "settings.damaged.json"), ("version", "1.2.3")];
+    const ARGS: &[(&str, &str)] = &[
+        ("name", "n"),
+        ("details", "d"),
+        ("file", "settings.damaged.json"),
+        ("version", "1.2.3"),
+        ("folder", "Bilder"),
+        ("size", "5"),
+    ];
 
     #[test]
     fn every_message_formats_without_errors() {

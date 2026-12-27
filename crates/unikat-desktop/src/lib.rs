@@ -6,10 +6,13 @@
 pub mod a11y;
 pub mod assets;
 pub mod commands;
+pub mod controls;
 pub mod i18n;
 pub mod language;
 pub mod logging;
 pub mod main_window;
+pub mod rule_editor;
+pub mod rule_library;
 pub mod settings_file;
 pub mod theme;
 pub mod title_bar;
@@ -34,6 +37,7 @@ pub fn init(cx: &mut App, settings: &SettingsFile) {
     cx.set_global(settings.clone());
     cx.set_global(settings.load::<theme::AppearanceSetting>());
     language::init(settings, cx);
+    rule_library::init(settings, cx);
     commands::init(cx);
 }
 
@@ -64,11 +68,12 @@ pub fn open_main_window(cx: &mut App) {
     .detach();
 }
 
-/// Says once that the settings are damaged or that Unikat crashed last time.
+/// Says once that the settings or rule sets are damaged or that Unikat crashed last time.
 fn report_problems(cx: &mut App) {
     if let Some(problem) = cx.global::<SettingsFile>().clone().settle() {
         settings_file::report(&problem, cx);
     }
+    rule_library::settle(cx);
     if !logging::new_crashes(&logging::default_dir()).is_empty() {
         toast::error(i18n::t(cx, "crash-last-time"), cx);
     }

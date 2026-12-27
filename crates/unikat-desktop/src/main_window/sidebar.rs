@@ -63,7 +63,7 @@ impl MainWindow {
                     .outline()
                     .icon(IconName::Plus)
                     .label(t(cx, "search-new"))
-                    .on_click(cx.listener(|this, _, _, cx| this.show(Page::Search(Step::Setup), cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.new_search(window, cx))),
             )
             .child(label(t(cx, "searches-title")))
             .child(div().px_2().text_color(theme.muted_foreground).child(t(cx, "searches-none")))

@@ -7,12 +7,13 @@
 //! and values this version does not know stay as they are.
 
 use std::cell::RefCell;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::{App, Global};
 use serde_json::{Map, Value};
+use unikat_core::file;
 
 use crate::i18n::t_args;
 use crate::toast;
@@ -72,6 +73,11 @@ impl SettingsFile {
         unikat_core::paths::data_dir().join("settings.json")
     }
 
+    /// The folder the file is in; `None` if nothing is kept.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.0.borrow().path.as_deref()?.parent().map(Path::to_owned)
+    }
+
     /// Reads the file. Changes nothing on disk; that is up to
     /// [`Self::settle`].
     pub fn open(path: PathBuf) -> Self {
@@ -92,7 +98,7 @@ impl SettingsFile {
         match contents.error.take()? {
             ReadError::Damaged(details) => {
                 tracing::warn!(%details, "the settings file is damaged");
-                Some(match move_aside(&path) {
+                Some(match file::move_aside(&path) {
                     Ok(kept) => Problem::Damaged(kept),
                     Err(error) => Problem::Unreadable(error.to_string()),
                 })
@@ -172,40 +178,7 @@ fn write_all(path: &Path, all: &Map<String, Value>) -> io::Result<()> {
     }
     let mut text = serde_json::to_string_pretty(all)?;
     text.push('\n');
-    write_safely(path, text.as_bytes())
-}
-
-/// Replaces a file as a whole: whatever happens meanwhile, the path has
-/// either the old content or all of the new one.
-fn write_safely(path: &Path, content: &[u8]) -> io::Result<()> {
-    // Where the user put a link, the file it points to is replaced.
-    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    let mut part = path.clone().into_os_string();
-    part.push(format!(".{}.part", std::process::id()));
-    let part = PathBuf::from(part);
-    let written = std::fs::File::create(&part)
-        .and_then(|mut file| file.write_all(content).and_then(|()| file.sync_all()))
-        .and_then(|()| std::fs::rename(&part, &path));
-    if written.is_err() {
-        std::fs::remove_file(&part).ok(); // the error that matters is the first one
-    }
-    written
-}
-
-/// Gives a damaged file another name, one that is not taken, and returns it.
-fn move_aside(path: &Path) -> io::Result<PathBuf> {
-    let free = (1..)
-        .map(|n| {
-            path.with_file_name(if n == 1 {
-                "settings.damaged.json".into()
-            } else {
-                format!("settings.damaged-{n}.json")
-            })
-        })
-        .find(|candidate| !candidate.exists())
-        .expect("some number is free");
-    std::fs::rename(path, &free)?;
-    Ok(free)
+    file::replace(path, text.as_bytes())
 }
 
 /// The current choices of a group.
@@ -315,18 +288,6 @@ mod tests {
         assert!(matches!(file.settle(), Some(Problem::Unreadable(_))));
         assert!(save(&file, Appearance::Dark).is_err());
         assert!(dir.path().is_dir());
-    }
-
-    #[test]
-    fn a_failed_write_keeps_the_old_content() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        write_safely(&path, b"old").unwrap();
-        // The new file cannot be written: a folder has its name.
-        let part = dir.path().join(format!("settings.json.{}.part", std::process::id()));
-        std::fs::create_dir(&part).unwrap();
-        assert!(write_safely(&path, b"new").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"old");
     }
 
     #[cfg(unix)]

@@ -7,7 +7,23 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, SharedString};
 
-icon_assets!(ExtraIcons, [Copy, FolderTree, ListChecks, Monitor, Plus, Search, Settings, SlidersHorizontal]);
+icon_assets!(
+    ExtraIcons,
+    [
+        ArrowLeftRight,
+        ChevronsUpDown,
+        Copy,
+        Folder,
+        FolderTree,
+        ListChecks,
+        Monitor,
+        Plus,
+        Search,
+        Settings,
+        SlidersHorizontal,
+        X
+    ]
+);
 
 /// The asset source of the app: Unikat's extra icons, then the defaults.
 pub struct UnikatAssets;
