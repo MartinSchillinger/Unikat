@@ -4,6 +4,8 @@
 //! which files are the same and which of them go belongs here, so that it
 //! can be tested without a window.
 //!
+//! * [`compare`] searches places for files with the same content, applies the
+//!   rules to them and says which folders belong together.
 //! * [`names`] compares paths and names across systems.
 //! * [`place`] says where a search looks: a folder on this computer or in
 //!   OneDrive, and which of two places is the source and which the target.
@@ -13,6 +15,7 @@
 //!   it works the same for this computer and for OneDrive.
 //! * [`paths`] says where Unikat keeps its own files.
 
+pub mod compare;
 pub mod error;
 pub mod names;
 pub mod paths;

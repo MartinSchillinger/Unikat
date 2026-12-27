@@ -61,6 +61,15 @@ pub enum Checksum {
     Blake3([u8; 32]),
 }
 
+impl Checksum {
+    pub fn kind(&self) -> ChecksumKind {
+        match self {
+            Checksum::QuickXor(_) => ChecksumKind::QuickXor,
+            Checksum::Blake3(_) => ChecksumKind::Blake3,
+        }
+    }
+}
+
 /// Why a file could not be compared. It is listed for the user, and never
 /// counts as missing on its side.
 #[derive(Debug, Clone, PartialEq, Eq)]

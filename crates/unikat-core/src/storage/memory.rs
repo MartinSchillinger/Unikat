@@ -1,6 +1,7 @@
 //! A storage in memory, for tests of everything built on [`Storage`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -25,6 +26,9 @@ struct Contents {
     /// The identity of files that are reached in several ways, by path.
     same: BTreeMap<String, String>,
     writes: u64,
+    unreadable: BTreeSet<String>,
+    read: Vec<String>,
+    interrupted: bool,
 }
 
 /// Files that exist only in memory, by their paths.
@@ -65,6 +69,24 @@ impl MemoryStorage {
     /// Adds something that [`Storage::list`] cannot compare.
     pub fn add_unchecked(&self, unchecked: Unchecked) {
         self.contents().unchecked.push(unchecked);
+    }
+
+    /// Lets reading this file fail, as on a broken disk.
+    pub fn break_file(&self, path: &str) {
+        self.contents().unreadable.insert(path.to_owned());
+    }
+
+    /// Lets [`Storage::list`] fail after what it found, as when the server
+    /// stops answering.
+    pub fn interrupt(&self) {
+        self.contents().interrupted = true;
+    }
+
+    /// The paths of the files whose content was read so far, sorted.
+    pub fn read(&self) -> Vec<String> {
+        let mut read = self.contents().read.clone();
+        read.sort();
+        read
     }
 
     /// Makes the file at `path` the same file as every other one that is given
@@ -138,12 +160,23 @@ impl Storage for MemoryStorage {
                 }));
             }
             unchecked.into_iter().map(Found::Unchecked).for_each(report);
+            if self.contents().interrupted {
+                return Err(io::Error::from(io::ErrorKind::TimedOut).into());
+            }
             Ok(())
         })
     }
 
     fn checksum<'a>(&'a self, file: &'a FileEntry, kind: ChecksumKind) -> BoxFuture<'a, Result<Checksum>> {
-        Box::pin(async move { Ok(checksum(&self.contents().unchanged(file)?.content, kind)) })
+        Box::pin(async move {
+            let mut contents = self.contents();
+            let sum = checksum(&contents.unchanged(file)?.content, kind);
+            if contents.unreadable.contains(&file.path) {
+                return Err(io::Error::other("broken").into());
+            }
+            contents.read.push(file.path.clone());
+            Ok(sum)
+        })
     }
 
     fn identity<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<FileIdentity>> {
