@@ -1,12 +1,13 @@
 //! A storage in memory, for tests of everything built on [`Storage`].
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 
-use super::{Checksum, ChecksumKind, FileEntry, Found, Storage, Unchecked};
+use super::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Storage, Unchecked};
 use crate::{Error, Result};
 
 #[derive(Debug, Clone)]
@@ -21,6 +22,8 @@ struct Contents {
     files: BTreeMap<String, File>,
     unchecked: Vec<Unchecked>,
     trashed: Vec<String>,
+    /// The identity of files that are reached in several ways, by path.
+    same: BTreeMap<String, String>,
     writes: u64,
 }
 
@@ -29,11 +32,14 @@ struct Contents {
 pub struct MemoryStorage {
     contents: Mutex<Contents>,
     has_trash: bool,
+    /// Tells the files of two storages apart that have the same path.
+    number: u64,
 }
 
 impl Default for MemoryStorage {
     fn default() -> Self {
-        Self { contents: Mutex::default(), has_trash: true }
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        Self { contents: Mutex::default(), has_trash: true, number: NUMBER.fetch_add(1, Ordering::Relaxed) }
     }
 }
 
@@ -59,6 +65,12 @@ impl MemoryStorage {
     /// Adds something that [`Storage::list`] cannot compare.
     pub fn add_unchecked(&self, unchecked: Unchecked) {
         self.contents().unchecked.push(unchecked);
+    }
+
+    /// Makes the file at `path` the same file as every other one that is given
+    /// this identity, in any storage.
+    pub fn identify(&self, path: &str, identity: &str) {
+        self.contents().same.insert(path.to_owned(), identity.to_owned());
     }
 
     /// The paths of the files that are there.
@@ -132,6 +144,17 @@ impl Storage for MemoryStorage {
 
     fn checksum<'a>(&'a self, file: &'a FileEntry, kind: ChecksumKind) -> BoxFuture<'a, Result<Checksum>> {
         Box::pin(async move { Ok(checksum(&self.contents().unchanged(file)?.content, kind)) })
+    }
+
+    fn identity<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<FileIdentity>> {
+        Box::pin(async move {
+            let contents = self.contents();
+            contents.unchanged(file)?;
+            Ok(FileIdentity(match contents.same.get(&file.path) {
+                Some(identity) => identity.clone(),
+                None => format!("{}/{}", self.number, file.id),
+            }))
+        })
     }
 
     fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
@@ -238,6 +261,22 @@ mod tests {
         assert_eq!(storage.paths(), ["a.jpg"]);
         storage.delete_forever(&file).await.unwrap();
         assert!(storage.paths().is_empty() && storage.trashed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_a_file_reached_twice_has_one_identity() {
+        let (one, other) = (MemoryStorage::default(), MemoryStorage::default());
+        let mut identities = Vec::new();
+        for storage in [&one, &other] {
+            storage.write("a.jpg", b"a", Timestamp::UNIX_EPOCH);
+            storage.write("link.jpg", b"a", Timestamp::UNIX_EPOCH);
+            storage.identify("link.jpg", "the same");
+            for file in list(storage).await.0 {
+                identities.push(storage.identity(&file).await.unwrap());
+            }
+        }
+        assert_ne!(identities[0], identities[2]);
+        assert_eq!(identities[1], identities[3]);
     }
 
     #[tokio::test]
