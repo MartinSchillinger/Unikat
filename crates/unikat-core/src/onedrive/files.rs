@@ -22,7 +22,9 @@ use url::Url;
 use super::drive_key;
 use super::session::{Later, Session};
 use crate::names::Folders;
+use crate::picture::{self, Picture, PictureSize};
 use crate::quick_xor::QuickXor;
+use crate::storage::local::on_thread;
 use crate::storage::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Reason, Storage, Unchecked};
 use crate::{Error, Result, http};
 
@@ -361,6 +363,30 @@ impl OneDriveStorage {
         }
     }
 
+    /// A picture that OneDrive makes of the file.
+    async fn thumbnail(&self, file: &FileEntry, size: PictureSize) -> Result<Picture> {
+        let (location, sizes): (_, &[&str]) = match size {
+            PictureSize::Small => (Location::of(file)?, &["medium"]),
+            // OneDrive makes other sizes than its own on demand. Where it does
+            // not, the largest of its own has 800 pixels.
+            PictureSize::Large => (self.unchanged(file).await?, &["c1600x1600", "large"]),
+        };
+        for name in sizes {
+            // This leads on to the picture, at an address that needs no token.
+            let url = location.url(&self.session, &["thumbnails", "0", name, "content"], "");
+            let answer = self.session.get(url).await?;
+            if answer.status.is_success() {
+                let picture = on_thread(move |_| Ok(picture::decode(&answer.body, size))).await?;
+                return picture.ok_or_else(|| Error::NoPicture(file.path.clone()));
+            }
+            tracing::debug!(status = %answer.status, name, "OneDrive has no such picture");
+            if answer.status == StatusCode::FORBIDDEN {
+                return Err(Error::Refused(answer.refusal()));
+            }
+        }
+        Err(Error::NoPicture(file.path.clone()))
+    }
+
     /// Downloads the file and sums it up on the way. Nothing is kept.
     async fn download(&self, file: &FileEntry) -> Result<Checksum> {
         let location = self.unchanged(file).await?;
@@ -448,6 +474,10 @@ impl Storage for OneDriveStorage {
 
     fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { self.unchanged(file).await.map(|_| ()) })
+    }
+
+    fn picture<'a>(&'a self, file: &'a FileEntry, size: PictureSize) -> BoxFuture<'a, Result<Picture>> {
+        Box::pin(self.thumbnail(file, size))
     }
 
     fn trash<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {

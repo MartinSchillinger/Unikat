@@ -15,9 +15,11 @@
 //!   part in anything else.
 
 mod folders;
+mod judging;
 mod plan;
 
 pub use folders::{FolderHit, FolderPair, FolderSide};
+pub use judging::{Choice, Judging, Verdict};
 pub use plan::{Deletion, Plan, Total, Untouched};
 
 use std::collections::{HashMap, HashSet};
@@ -335,6 +337,11 @@ impl Duplicate {
         &self.state
     }
 
+    /// Whether the user can decide which copies stay.
+    pub fn is_decidable(&self) -> bool {
+        matches!(self.state, State::Open | State::Keep { .. })
+    }
+
     /// Whether this copy goes, as things stand.
     pub fn goes(&self, copy: FileId) -> bool {
         matches!(&self.state, State::Keep { copies, .. } if self.copies.contains(&copy) && !copies.contains(&copy))
@@ -439,8 +446,7 @@ impl Comparison {
     #[must_use]
     pub fn decide(&mut self, duplicate: usize, keep: &[FileId]) -> bool {
         let Some(duplicate) = self.duplicates.get_mut(duplicate) else { return false };
-        let possible = matches!(duplicate.state, State::Open | State::Keep { .. });
-        if !possible || keep.is_empty() || !keep.iter().all(|copy| duplicate.copies.contains(copy)) {
+        if !duplicate.is_decidable() || keep.is_empty() || !keep.iter().all(|copy| duplicate.copies.contains(copy)) {
             return false;
         }
         let copies = duplicate.copies.iter().copied().filter(|copy| keep.contains(copy)).collect();

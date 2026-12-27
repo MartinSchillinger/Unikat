@@ -183,6 +183,7 @@ found-rule-folder = Rule: the file in “{ $folder }” stays. Exceptions only a
 found-rule-ask = Rule: you decide about every match.
 found-hint = Click a copy to keep it, the others will be deleted. Nothing has been deleted so far.
 found-dry-run = Show the dry run
+found-judge = Judge one by one
 found-none = Unikat found no duplicates.
 found-none-open = There is nothing to decide.
 found-unchecked-text = Unikat could not compare these files and folders. They stay as they are.
@@ -198,6 +199,59 @@ found-download-start = Download and compare
 found-download-stop = Stop comparing
 found-download-failed = Comparing byte by byte did not work: { $details }
 found-locked = This result has already been carried out and can no longer be changed. Start a new search to see how things are now.
+
+judge-title = Which one stays? Picture { $number } of { $total }
+judge-title-file = Which one stays? File { $number } of { $total }
+judge-keep-left = Keep left
+judge-keep-right = Keep right
+judge-keep-both = Keep both
+judge-keep-all = Keep all { $count }
+judge-skip = Skip
+judge-undo = Undo
+judge-undo-last = Take back the last verdict
+judge-details = { $name }, { $size }, changed on { $date }
+judge-hint-two = Both files are identical. You choose which of them stays.
+judge-hint-first = There are { $count } copies of this file. Your choice then meets the next one.
+judge-hint-next = There are { $count } copies of this file. Your choice is on the left, the next copy on the right.
+judge-hint-last = There are { $count } copies of this file. Your choice is on the left, the last copy on the right.
+judge-strip = History
+judge-word-now = now
+judge-word-one = chosen
+judge-word-all = all
+judge-word-open = open
+judge-done = Done
+judge-done-title = { $count ->
+    [one] Went through one file
+   *[other] Went through all { $count } files
+}
+judge-sum-source = { $count ->
+    [one] 1 stays in the source
+   *[other] { $count } stay in the source
+}
+judge-sum-target = { $count ->
+    [one] 1 stays in the target
+   *[other] { $count } stay in the target
+}
+judge-sum-one = { $count ->
+    [one] 1 keeps one copy
+   *[other] { $count } keep one copy each
+}
+judge-sum-all = { $count ->
+    [one] 1 keeps all copies
+   *[other] { $count } keep all copies
+}
+judge-sum-open = { $count ->
+    [one] 1 is still open
+   *[other] { $count } are still open
+}
+judge-nothing-deleted = Nothing is deleted until you agree after the dry run.
+judge-next-folder = Go on with “{ $folder }”
+
+preview-loading = Loading the picture …
+preview-none = Unikat cannot show this format.
+preview-changed = This file was changed or deleted since the search.
+preview-failed = The picture could not be loaded: { $details }
+preview-retry = Try again
 
 reason-placeholder = Only in the cloud and not on this computer
 reason-no-checksum = OneDrive gives no checksum

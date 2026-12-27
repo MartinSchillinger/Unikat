@@ -117,8 +117,26 @@ pub fn appearance(cx: &App) -> Appearance {
     settings_file::get::<AppearanceSetting>(cx).appearance
 }
 
-fn apply(window: &mut Window, cx: &mut App) {
-    Theme::change(appearance(cx).mode(window.appearance()), Some(window), cx);
+/// Whether the page that is open is always dark.
+#[derive(Default)]
+struct Darkened(bool);
+
+impl Global for Darkened {}
+
+fn apply(system: WindowAppearance, cx: &mut App) {
+    let darkened = cx.default_global::<Darkened>().0;
+    let mode = if darkened { ThemeMode::Dark } else { appearance(cx).mode(system) };
+    Theme::change(mode, None, cx);
+}
+
+/// Makes Unikat dark for looking at pictures, or as the user wants it again.
+/// This is no choice of theirs, so it is not remembered.
+pub fn darken(darkened: bool, cx: &mut App) {
+    if cx.default_global::<Darkened>().0 != darkened {
+        cx.set_global(Darkened(darkened));
+        apply(cx.window_appearance(), cx);
+        cx.refresh_windows();
+    }
 }
 
 /// Applies Unikat's theme in the chosen appearance and keeps following the
@@ -129,10 +147,10 @@ pub fn follow_system(window: &mut Window, cx: &mut App) -> Subscription {
         theme.light_theme = Rc::new(light);
         theme.dark_theme = Rc::new(dark);
     });
-    apply(window, cx);
+    apply(window.appearance(), cx);
     window.observe_window_appearance(|window, cx| {
         if appearance(cx) == Appearance::System {
-            apply(window, cx);
+            apply(window.appearance(), cx);
         }
     })
 }
@@ -140,7 +158,7 @@ pub fn follow_system(window: &mut Window, cx: &mut App) -> Subscription {
 /// Switches to another appearance and remembers it.
 pub fn set_appearance(appearance: Appearance, window: &mut Window, cx: &mut App) {
     settings_file::update::<AppearanceSetting>(cx, |setting| setting.appearance = appearance);
-    apply(window, cx);
+    apply(window.appearance(), cx);
 }
 
 #[cfg(test)]

@@ -382,7 +382,7 @@ impl Run {
             | Error::Secrets(_)
             | Error::Log(_)
             | Error::Synced => return Err(error),
-            Error::Io(_) | Error::NotWhole(_) | Error::Refused(_) | Error::Internal(_) => {
+            Error::Io(_) | Error::NotWhole(_) | Error::NoPicture(_) | Error::Refused(_) | Error::Internal(_) => {
                 self.check_place(side).await?;
                 Why::Failed(error.to_string())
             }

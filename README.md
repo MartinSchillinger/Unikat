@@ -10,6 +10,14 @@ otherwise for each file. What could not be checked is listed with the reason. If
 you want OneDrive files compared byte by byte, Unikat first says how much it has
 to download. Rule sets can be saved and reused.
 
+Pictures have a small preview in the list, and *Judge one by one* shows the
+copies side by side: choose left or right, keep both, skip, or go back, all with
+the keyboard as well. If there are more than two copies, the chosen one meets
+the next. Nothing is deleted while judging; the verdicts go to the dry run. For
+OneDrive, Unikat shows the previews that OneDrive makes and does not download
+the pictures. On this computer it shows JPEG, PNG, GIF, BMP, TIFF and WebP, but
+not HEIC or RAW. Files without a preview can be judged all the same.
+
 The dry run lists what would happen to which file, and why. Only after that and
 one more question Unikat deletes. Right before each file it checks that the file
 and a copy that stays are both there and unchanged; if not, the file stays, and
@@ -18,8 +26,7 @@ fit, Unikat names the place, the number and the size, and deletes for good only
 if you agree. Each run has a log under *Logs*. If Unikat was interrupted, it
 says there what was done and can go on with the rest.
 
-Comparing folders, copying and moving, and judging pictures side by side are
-still missing.
+Comparing folders, and copying and moving files are still missing.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 

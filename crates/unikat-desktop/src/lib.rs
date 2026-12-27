@@ -17,6 +17,7 @@ pub mod i18n;
 pub mod language;
 pub mod logging;
 pub mod main_window;
+pub mod previews;
 pub mod rule_editor;
 pub mod rule_library;
 pub mod search_run;
