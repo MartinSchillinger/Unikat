@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use url::Url;
 
 use super::App;
+use crate::http::Uploader;
 use crate::place::AccountId;
 use crate::secrets::SecretStore;
 use crate::{Error, Result, http};
@@ -99,6 +100,7 @@ struct AccessToken {
 pub(super) struct Session {
     app: Arc<App>,
     http: Client,
+    uploads: Uploader,
     secrets: Arc<dyn SecretStore>,
     patience: Patience,
     account: AccountId,
@@ -157,6 +159,7 @@ impl Session {
     pub fn new(
         app: Arc<App>,
         http: Client,
+        uploads: Uploader,
         secrets: Arc<dyn SecretStore>,
         patience: Patience,
         account: AccountId,
@@ -164,6 +167,7 @@ impl Session {
         Self {
             app,
             http,
+            uploads,
             secrets,
             patience,
             account,
@@ -271,21 +275,41 @@ impl Session {
                     return Ok(Err(Later { error: http::offline(error), wait: None, maybe_done }));
                 }
             };
-            let status = response.status();
-            match status.as_u16() {
-                401 if refused.is_none() => refused = Some(token),
-                401 => return Err(Error::SignedOut),
-                408 | 429 | 500 | 502 | 503 | 504 | 509 => {
-                    let wait = retry_after(&response);
-                    if let Some(wait) = wait {
-                        self.pause(wait);
-                    }
-                    let error = Error::Offline(format!("OneDrive is busy (HTTP {})", status.as_u16()));
-                    return Ok(Err(Later { error, wait, maybe_done: status != StatusCode::TOO_MANY_REQUESTS }));
-                }
-                _ => return Ok(Ok(response)),
+            match response.status() {
+                StatusCode::UNAUTHORIZED if refused.is_none() => refused = Some(token),
+                StatusCode::UNAUTHORIZED => return Err(Error::SignedOut),
+                _ => return Ok(self.unless_busy(response)),
             }
         }
+    }
+
+    /// Whether OneDrive has done what it was asked for, or wants to be asked
+    /// again later.
+    fn unless_busy(&self, response: Response) -> Result<Response, Later> {
+        let status = response.status();
+        if !matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504 | 509) {
+            return Ok(response);
+        }
+        let wait = retry_after(&response);
+        if let Some(wait) = wait {
+            self.pause(wait);
+        }
+        let error = Error::Offline(format!("OneDrive is busy (HTTP {})", status.as_u16()));
+        Err(Later { error, wait, maybe_done: status != StatusCode::TOO_MANY_REQUESTS })
+    }
+
+    /// Sends something once to an address that is a key by itself and must not
+    /// get the token, and reads the answer.
+    pub async fn send_open(&self, request: RequestBuilder, body: Arc<Vec<u8>>) -> Result<Answer, Later> {
+        self.pause_is_over().await;
+        let later = |error| Later { error, wait: None, maybe_done: true };
+        let response = self.unless_busy(self.uploads.send(request, body).await.map_err(later)?)?;
+        let status = response.status();
+        Ok(Answer { status, body: self.uploads.read(response).await.map_err(later)? })
+    }
+
+    pub fn uploads(&self) -> &Client {
+        self.uploads.http()
     }
 
     pub fn http(&self) -> &Client {
@@ -296,18 +320,24 @@ impl Session {
     pub async fn get(&self, url: Url) -> Result<Answer> {
         let mut attempts = self.attempts();
         loop {
-            let later = match self.send(self.http.get(url.clone())).await? {
-                Ok(response) => {
-                    let status = response.status();
-                    match http::read(response).await {
-                        Ok(body) => return Ok(Answer { status, body }),
-                        Err(error @ Error::Offline(_)) => Later { error, wait: None, maybe_done: true },
-                        Err(error) => return Err(error),
-                    }
-                }
-                Err(later) => later,
-            };
-            attempts.next(later).await?;
+            match self.answer(self.http.get(url.clone())).await? {
+                Ok(answer) => return Ok(answer),
+                Err(later) => attempts.next(later).await?,
+            }
+        }
+    }
+
+    /// Sends a request once and reads the answer. The outer error is final.
+    pub async fn answer(&self, request: RequestBuilder) -> Result<Result<Answer, Later>> {
+        let response = match self.send(request).await? {
+            Ok(response) => response,
+            Err(later) => return Ok(Err(later)),
+        };
+        let status = response.status();
+        match http::read(response).await {
+            Ok(body) => Ok(Ok(Answer { status, body })),
+            Err(error @ Error::Offline(_)) => Ok(Err(Later { error, wait: None, maybe_done: true })),
+            Err(error) => Err(error),
         }
     }
 

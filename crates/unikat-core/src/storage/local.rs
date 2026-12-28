@@ -4,7 +4,7 @@ mod trash;
 
 use std::collections::HashMap;
 use std::fs::{self, File, Metadata};
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -14,18 +14,21 @@ use futures_channel::{mpsc, oneshot};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
+use tempfile::{NamedTempFile, TempPath};
 
 use self::trash::Trash;
-use super::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Reason, Storage, Unchecked};
-use crate::names::{self, Folders};
+use super::content::PIECE;
+use super::{Checksum, ChecksumKind, Content, FileEntry, FileIdentity, Found, NewFile, Reason, Storage, Unchecked};
+use crate::names::{self, Folders, join};
 use crate::quick_xor::QuickXor;
 use crate::{Error, Result};
 
 /// So many files are reported at once.
 const BATCH: usize = 256;
 
-/// So many bytes are read between two looks at whether to stop.
-const PIECE: usize = 256 * 1024;
+/// How the files are called that are not complete yet, around the name of the
+/// work.
+const PART: (&str, &str) = (".unikat-", ".part");
 
 /// A folder on this computer.
 ///
@@ -46,6 +49,8 @@ struct Folder {
     /// Without links and in the way the system writes it, so that a file has
     /// the same [`FileEntry::id`] from every folder above it.
     root: PathBuf,
+    /// The [`drive`] it is on.
+    drive: u64,
     excluded: Folders,
     trash: Trash,
     has_trash: bool,
@@ -80,7 +85,8 @@ impl LocalStorage {
                 return Err(io::Error::new(ErrorKind::InvalidInput, "the path of the folder is no valid text").into());
             }
             let has_trash = trash.exists_for(&root);
-            Ok(Self(Arc::new(Folder { root, excluded, trash, has_trash, known: Mutex::default() })))
+            let drive = drive(&root)?;
+            Ok(Self(Arc::new(Folder { root, drive, excluded, trash, has_trash, known: Mutex::default() })))
         })
         .await
     }
@@ -187,6 +193,31 @@ impl Storage for LocalStorage {
             fs::remove_file(path).map_err(|error| gone_or(error, file))
         })
     }
+
+    fn content<'a>(&'a self, file: &'a FileEntry, _: &'a Path) -> BoxFuture<'a, Result<Content>> {
+        self.run(file, |folder, file, stop| {
+            let (path, now) = folder.unchanged(file, stop)?;
+            let open = File::open(path).map_err(|error| gone_or(error, file))?;
+            let (size, shown) = (now.size, file.path.clone());
+            let check = move |file: &File| {
+                if State::of(&file.metadata()?)? == now { Ok(()) } else { Err(Error::Changed(shown.clone())) }
+            };
+            check(&open)?;
+            Ok(Content::new(open, size, check))
+        })
+    }
+
+    fn create<'a>(&'a self, new: &'a NewFile, content: &'a Content) -> BoxFuture<'a, Result<FileEntry>> {
+        let (folder, new, content) = (self.0.clone(), new.clone(), content.clone());
+        Box::pin(on_thread(move |stop| {
+            folder.create(&new, &content, stop).map_err(|error| match error {
+                Error::Io(error) if matches!(error.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) => {
+                    Error::Full(new.path.clone())
+                }
+                error => error,
+            })
+        }))
+    }
 }
 
 impl Folder {
@@ -212,6 +243,132 @@ impl Folder {
         } else {
             Err(changed())
         }
+    }
+
+    /// See [`Storage::create`].
+    fn create(&self, new: &NewFile, content: &Content, stop: Stop<'_>) -> Result<FileEntry> {
+        // An unplugged drive can leave an empty folder behind, on another one.
+        if drive(&self.root)? != self.drive {
+            return Err(Error::Offline("the drive went away".into()));
+        }
+        let folder = self.folder_for(names::parent(&new.path))?;
+        let name = names::name(&new.path);
+        if !is_usable(name, cfg!(windows)) {
+            return Err(unusable(name));
+        }
+        let path = folder.join(name);
+        if let Some(there) = self.look_at_taken(&path, new, content, stop)? {
+            return Ok(there);
+        }
+
+        let part = folder.join(format!("{}{}{}", PART.0, new.work, PART.1));
+        // What an attempt before this one left.
+        match fs::remove_file(&part) {
+            Err(error) if !is_gone(&error) => return Err(error.into()),
+            _ => {}
+        }
+        let file = File::options().read(true).write(true).create_new(true).open(&part)?;
+        // From here on, it is removed again if anything fails.
+        let mut part = NamedTempFile::from_parts(file, TempPath::try_from_path(part)?);
+        let mut reader = content.reader()?;
+        let mut piece = vec![0; PIECE];
+        loop {
+            if stop() {
+                return Err(stopped());
+            }
+            match reader.read(&mut piece)? {
+                0 => break,
+                read => part.write_all(&piece[..read])?,
+            }
+        }
+        let sums = reader.finish()?;
+        let file = part.as_file();
+        file.set_modified(new.modified.try_into().map_err(io::Error::other)?)?;
+        file.sync_all()?;
+        let written = Content::new(file.try_clone()?, content.size(), |_| Ok(()));
+        if written.sums(stop)? != sums {
+            return Err(io::Error::new(ErrorKind::InvalidData, "the copy is not the same as its original").into());
+        }
+        drop(written);
+        match part.persist_noclobber(&path) {
+            Ok(_) => {}
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => return Err(Error::Taken(new.path.clone())),
+            Err(error) => return Err(error.error.into()),
+        }
+        // Otherwise a power cut can take away the new name. Not every drive can
+        // do this, and there is nothing else to try then.
+        #[cfg(unix)]
+        File::open(&folder).and_then(|folder| folder.sync_all()).ok();
+        let entry = self.entry(&path, &new.path)?;
+        self.remember(&entry, Checksum::Blake3(sums.blake3));
+        Ok(entry)
+    }
+
+    /// The folder for a new file, which is created if it is not there. Fails if
+    /// that would lead out of this one.
+    fn folder_for(&self, path: &str) -> Result<PathBuf> {
+        let mut folder = self.root.clone();
+        for name in path.split('/').filter(|name| !name.is_empty()) {
+            if !is_usable(name, cfg!(windows)) {
+                return Err(unusable(name));
+            }
+            let next = folder.join(name);
+            match fs::create_dir(&next) {
+                Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error.into()),
+                _ => {}
+            }
+            // The system may write the name in another way, but it must not be
+            // a link to somewhere else.
+            let real = fs::canonicalize(&next)?;
+            let same_name = real.file_name().and_then(|name| name.to_str()).map(names::key) == Some(names::key(name));
+            if real.parent() != Some(&folder) || !same_name || !real.is_dir() {
+                return Err(
+                    io::Error::new(ErrorKind::NotADirectory, format!("{name} is no folder of this place")).into()
+                );
+            }
+            folder = real;
+        }
+        Ok(folder)
+    }
+
+    /// What has the name of a new file already: nothing, or the very same
+    /// content.
+    fn look_at_taken(
+        &self,
+        path: &Path,
+        new: &NewFile,
+        content: &Content,
+        stop: Stop<'_>,
+    ) -> Result<Option<FileEntry>> {
+        let metadata = match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            metadata => metadata?,
+        };
+        // Reading a placeholder would download it.
+        if metadata.is_file() && !is_placeholder(&metadata) && metadata.len() == content.size() {
+            let now = State::of(&metadata)?;
+            let there = read(path, &new.path, &now, ChecksumKind::Blake3, stop)?;
+            if there == content.sums(stop)?.get(ChecksumKind::Blake3) {
+                let entry = self.entry(path, &new.path)?;
+                self.remember(&entry, there);
+                return Ok(Some(entry));
+            }
+        }
+        Err(Error::Taken(new.path.clone()))
+    }
+
+    /// A file as it is now.
+    fn entry(&self, path: &Path, shown: &str) -> Result<FileEntry> {
+        let state = State::of(&fs::symlink_metadata(path)?)?;
+        let id = path.to_str().ok_or_else(|| io::Error::from(ErrorKind::InvalidData))?.to_owned();
+        Ok(FileEntry {
+            id,
+            path: shown.to_owned(),
+            size: state.size,
+            modified: state.modified,
+            version: state.version(),
+            checksum: None,
+        })
     }
 
     /// Whether the file has the content it had as `file`, although its version
@@ -247,6 +404,28 @@ impl Folder {
     fn known(&self) -> MutexGuard<'_, HashMap<String, Known>> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Whether a file can have this name here. Windows takes some of the others
+/// for something else, such as a device.
+fn is_usable(name: &str, windows: bool) -> bool {
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\0']) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let is_device = matches!(&stem[..], "CON" | "PRN" | "AUX" | "NUL")
+        || (["COM", "LPT"].iter().any(|port| stem.starts_with(port)) && stem.chars().count() == 4);
+    let is_special = |c: char| c.is_control() || r#"<>:"\|?*"#.contains(c);
+    !windows || !(is_device || name.contains(is_special) || name.ends_with(['.', ' ']))
+}
+
+fn unusable(name: &str) -> Error {
+    io::Error::new(ErrorKind::InvalidFilename, format!("{name} is no possible name on this system")).into()
+}
+
+/// Whether this is a file that a copy of Unikat has not completed yet.
+fn is_part(name: &str) -> bool {
+    name.starts_with(PART.0) && name.ends_with(PART.1)
 }
 
 fn is_gone(error: &io::Error) -> bool {
@@ -516,6 +695,10 @@ impl Walk<'_> {
         if !kind.is_file() {
             return Ok(None);
         }
+        // It can have the content of a whole file, but nobody may rely on it.
+        if is_part(name) {
+            return Ok(None);
+        }
         if let Some(real) = icloud_name(name) {
             return unchecked(&join(names::parent(path), real), Reason::Placeholder);
         }
@@ -560,10 +743,6 @@ impl Walk<'_> {
 enum Next {
     Folder,
     Report(Found),
-}
-
-fn join(folder: &str, name: &str) -> String {
-    if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
 }
 
 /// The drive a folder is on, as far as that can change while the folder keeps

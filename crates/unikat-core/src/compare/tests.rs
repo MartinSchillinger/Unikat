@@ -9,6 +9,7 @@ use crate::place::AccountId;
 use crate::rules::{DeleteIn, FileKinds, Keep};
 use crate::storage::local::LocalStorage;
 use crate::storage::memory::MemoryStorage;
+use crate::storage::{Content, NewFile};
 
 /// Two places in memory. They count as two OneDrive accounts, so nothing here
 /// touches a disk.
@@ -311,6 +312,22 @@ impl Storage for Meddler {
     fn delete_forever<'a>(&'a self, file: &'a FileEntry) -> futures_util::future::BoxFuture<'a, Result<()>> {
         self.0.delete_forever(file)
     }
+
+    fn content<'a>(
+        &'a self,
+        file: &'a FileEntry,
+        folder: &'a Path,
+    ) -> futures_util::future::BoxFuture<'a, Result<Content>> {
+        self.0.content(file, folder)
+    }
+
+    fn create<'a>(
+        &'a self,
+        new: &'a NewFile,
+        content: &'a Content,
+    ) -> futures_util::future::BoxFuture<'a, Result<FileEntry>> {
+        self.0.create(new, content)
+    }
 }
 
 #[tokio::test]
@@ -595,4 +612,143 @@ async fn a_folder_is_found_by_its_files_wherever_it_is() {
     assert_eq!(found.find_folder(Side::Target, "Archiv/2024-07")[0].path, "2024/Fest");
     assert!(found.find_folder(Side::Target, "Sonst").is_empty());
     assert!(found.find_folder(Side::Source, "gone").is_empty());
+}
+
+/// What is to be transferred, such as `s:a -> x/a`, with a `!` for a move.
+fn transfers(comparison: &Comparison) -> Vec<String> {
+    let show = |transfer: &Transfer| {
+        let from = if transfer.file().side == Side::Source { 's' } else { 't' };
+        let kind = if transfer.kind() == Kind::Move { "!" } else { "" };
+        format!("{from}:{} -> {}{kind}", transfer.file().entry.path, transfer.to())
+    };
+    comparison.plan().transfers().iter().map(show).collect()
+}
+
+fn id(comparison: &Comparison, shown: &str) -> FileId {
+    (0..comparison.files.len()).map(FileId).find(|&id| show(comparison, id) == shown).unwrap()
+}
+
+#[tokio::test]
+async fn missing_files_are_transferred_in_both_directions() {
+    let two = two(
+        &[("Garten/a", "1"), ("Garten/b", "22"), ("Garten/tief/c", "333")],
+        &[("Garten/a", "1"), ("Garten/plan", "4444")],
+    );
+    let mut found = two.run().await;
+    assert!(found.can_transfer() && found.plan().is_empty());
+    let ids = ["s:Garten/a", "s:Garten/b", "s:Garten/tief/c", "t:Garten/plan"].map(|file| id(&found, file));
+    // What is there already cannot be missing.
+    assert_eq!(found.transfer(&ids[..2], Some("Garten"), Some(Kind::Copy)), 1);
+    assert_eq!(found.transfer(&ids[2..3], None, Some(Kind::Move)), 1);
+    assert_eq!(found.transfer(&ids[3..], Some("Garten"), Some(Kind::Copy)), 1);
+    assert_eq!(ids.map(|id| found.transfer_of(id)), [None, Some(Kind::Copy), Some(Kind::Move), Some(Kind::Copy)]);
+    assert_eq!(
+        transfers(&found),
+        ["s:Garten/b -> Garten/b", "s:Garten/tief/c -> Garten/tief/c!", "t:Garten/plan -> Garten/plan"]
+    );
+    let plan = found.plan();
+    assert_eq!(plan.transferred(Side::Source, Kind::Move), Total { files: 1, bytes: 3 });
+    assert_eq!(plan.steps().iter().filter(|step| step.removes()).count(), 1);
+
+    assert_eq!(found.transfer(&ids, None, None), 0);
+    assert!(found.plan().is_empty());
+}
+
+#[tokio::test]
+async fn a_name_that_is_taken_gets_a_number() {
+    let mut two = two(
+        &[("Harz/a.jpg", "1"), ("Harz/A.JPG", "22"), ("Oker/b.tmp", "333"), ("Oker/c", "4444"), ("Oker/d", "5")],
+        // The rules leave out one of them, and one is a folder. They still
+        // have their names.
+        &[("harz/a (2).jpg", "666666"), ("harz/a.jpg", "7777777"), ("harz/b.tmp", "88888888"), ("harz/c/x", "9")],
+    );
+    two.rules.excluded = vec!["harz/c".into()];
+    two.target.add_unchecked(Unchecked { path: "harz/d".into(), reason: Reason::Link });
+    let mut found = two.run().await;
+    let ids: Vec<_> = (0..5).map(FileId).collect();
+    // `d` could be what is behind the link.
+    assert_eq!(found.transfer(&ids, Some("harz"), Some(Kind::Copy)), 4);
+    assert_eq!(
+        transfers(&found),
+        [
+            "s:Harz/A.JPG -> harz/A (3).JPG",
+            "s:Harz/a.jpg -> harz/a (4).jpg",
+            "s:Oker/b.tmp -> harz/b (2).tmp",
+            "s:Oker/c -> harz/c (2)"
+        ]
+    );
+    assert!(found.plan().transfers().iter().all(Transfer::is_renamed));
+}
+
+#[tokio::test]
+async fn a_new_folder_lies_in_the_ones_that_are_there() {
+    let two = two(
+        &[("Bilder/HARZ/Neu/a", "1"), ("x/b", "22")],
+        &[("bilder/Harz/z", "333"), ("X/z", "1234567"), ("x/y", "12345678")],
+    );
+    let mut found = two.run().await;
+    found.transfer(&[FileId(0), FileId(1)], None, Some(Kind::Copy));
+    assert_eq!(transfers(&found), ["s:Bilder/HARZ/Neu/a -> bilder/Harz/Neu/a", "s:x/b -> x/b"]);
+}
+
+#[tokio::test]
+async fn a_file_that_is_deleted_is_not_transferred() {
+    let two = two(&[("a", "1"), ("b", "1")], &[("z", "22")]);
+    let mut found = two.run().await;
+    let [a, b] = [FileId(0), FileId(1)];
+    assert_eq!(found.transfer(&[a, b], None, Some(Kind::Move)), 2);
+    assert!(found.decide(0, &[b]));
+    assert!(found.goes(a));
+    assert_eq!((found.transfer_of(a), transfers(&found)), (None, vec!["s:b -> b!".into()]));
+    // The deletion comes first, while the copy is still where it was found.
+    assert!(matches!(&found.plan().steps()[..], [Step::Delete(_), Step::Transfer(_)]));
+}
+
+#[tokio::test]
+async fn nothing_is_transferred_where_it_is_not_certain_or_makes_no_sense() {
+    let two = two(&[("a", "1")], &[("z", "22")]);
+    two.target.interrupt();
+    let mut found = two.run().await;
+    assert_eq!(found.transfer(&[FileId(0)], None, Some(Kind::Copy)), 0, "the list is not complete");
+
+    let storage = Arc::new(MemoryStorage::default());
+    write(&storage, "a", "1");
+    let mut found = within(&storage, Keep::Oldest).await;
+    assert!(!found.can_transfer());
+    assert_eq!(found.transfer(&[FileId(0)], None, Some(Kind::Copy)), 0, "there is only one place");
+
+    // One place lies in the other.
+    let place = |folder: &str| Place::OneDrive { account: AccountId("a".into()), folder: folder.into() };
+    let scope = Scope::Two { source: place(""), target: place("Bilder") };
+    let empty = Arc::new(MemoryStorage::default());
+    let search = Search::new(&scope, RuleSet::new("test"), &[], |place| {
+        opened(if place == online("a") { &storage } else { &empty })
+    });
+    let mut found = search.await.unwrap().run(&|_| {}).await;
+    assert_eq!(found.transfer(&[FileId(0)], None, Some(Kind::Copy)), 0);
+}
+
+#[tokio::test]
+async fn the_user_can_say_which_folders_belong_together() {
+    let two = two(
+        &[("2024/Fest/a", "1"), ("2024/Fest/b", "22"), ("Oker/o", "333")],
+        &[("2024/Fest/x", "4444"), ("Events/Sommerfest/a", "1")],
+    );
+    let mut found = two.run().await;
+    let same = paths(Some("2024/Fest"), Some("2024/Fest"));
+    assert_eq!(pair_paths(&found)[0], same);
+    let b = id(&found, "s:2024/Fest/b");
+    found.transfer(&[b], Some("2024/Fest"), Some(Kind::Copy));
+    assert!(found.assign(Side::Source, "2024/Fest", "Events/Sommerfest"));
+    assert_eq!(found.transfer_of(b), None, "it would go to another folder now");
+    let expected = [
+        paths(Some("2024/Fest"), Some("Events/Sommerfest")),
+        paths(Some("Oker"), None),
+        paths(None, Some("2024/Fest")),
+    ];
+    assert_eq!(pair_paths(&found), expected);
+    // From the other side, too. Then the first folder is free again.
+    assert!(found.assign(Side::Target, "Events/Sommerfest", "Oker"));
+    assert_eq!(pair_paths(&found), [same, paths(Some("Oker"), Some("Events/Sommerfest"))]);
+    assert!(!found.assign(Side::Source, "2024/Fest", "gone"));
 }

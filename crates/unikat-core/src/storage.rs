@@ -11,6 +11,7 @@
 //!
 //! [`Error::Changed`]: crate::Error::Changed
 
+mod content;
 pub mod local;
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory;
@@ -18,6 +19,10 @@ pub mod memory;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+
+pub use content::{Content, Reader, Sums};
+
+use std::path::Path;
 
 use crate::Result;
 
@@ -125,6 +130,18 @@ pub enum Found {
     Unchecked(Unchecked),
 }
 
+/// A file that is to be created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFile {
+    /// Like [`FileEntry::path`]. Folders that are not there are created.
+    pub path: String,
+    /// When its original was last changed. The copy gets the same date.
+    pub modified: Timestamp,
+    /// Names the work, so that what is left of an attempt that was interrupted
+    /// can be told from everything else. Consists of letters, digits and `-`.
+    pub work: String,
+}
+
 /// The files of one [`Place`](crate::place::Place).
 ///
 /// Dropping a future cancels the work. Work that blocks runs on a thread of
@@ -174,4 +191,23 @@ pub trait Storage: Send + Sync {
     /// Deletes the file for good if it is unchanged. Only for files that
     /// [`Self::trash`] refused and the user then agreed to lose.
     fn delete_forever<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>>;
+
+    /// The content of the file, for a copy at another place. Fails with
+    /// [`Error::Changed`](crate::Error::Changed) if the file is not as it was
+    /// found, and with [`Error::NotWhole`](crate::Error::NotWhole) if the
+    /// storage does not hand it out as a whole. What has to be downloaded for
+    /// it is kept in `folder`, in a file that is gone with the content.
+    fn content<'a>(&'a self, file: &'a FileEntry, folder: &'a Path) -> BoxFuture<'a, Result<Content>>;
+
+    /// Creates a file with this content, and checks that it arrived. Until it
+    /// is complete, nothing has its name.
+    ///
+    /// Never overwrites anything: if the name is taken, this fails with
+    /// [`Error::Taken`](crate::Error::Taken). Only if the file there has the
+    /// very same content, it counts as the new one, since an interrupted
+    /// attempt may have created it.
+    ///
+    /// Dropping the future calls it off. The file can be there all the same,
+    /// if that happens at the last moment.
+    fn create<'a>(&'a self, new: &'a NewFile, content: &'a Content) -> BoxFuture<'a, Result<FileEntry>>;
 }

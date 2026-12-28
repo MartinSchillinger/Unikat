@@ -14,6 +14,7 @@ mod sign_in;
 mod synced;
 #[cfg(test)]
 mod tests;
+mod upload;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,6 +26,7 @@ pub use files::OneDriveStorage;
 pub use sign_in::SignIn;
 pub use synced::synced_folders;
 
+use crate::http::Uploader;
 use crate::place::AccountId;
 use crate::secrets::SecretStore;
 use crate::{Result, http};
@@ -107,6 +109,7 @@ pub struct Account {
 pub struct OneDrive {
     app: Arc<App>,
     http: reqwest::Client,
+    uploads: Uploader,
     secrets: Arc<dyn SecretStore>,
     patience: Patience,
     /// One session for each account, so that everything that uses the account
@@ -119,6 +122,7 @@ impl OneDrive {
         Ok(Self {
             app: Arc::new(app),
             http: http::client()?,
+            uploads: Uploader::new()?,
             secrets,
             patience: Patience::default(),
             sessions: Mutex::default(),
@@ -131,7 +135,7 @@ impl OneDrive {
             .entry(account.clone())
             .or_insert_with(|| {
                 let (app, http, secrets) = (self.app.clone(), self.http.clone(), self.secrets.clone());
-                Arc::new(Session::new(app, http, secrets, self.patience, account.clone()))
+                Arc::new(Session::new(app, http, self.uploads.clone(), secrets, self.patience, account.clone()))
             })
             .clone()
     }

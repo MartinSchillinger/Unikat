@@ -13,7 +13,7 @@ use super::*;
 use crate::Error;
 use crate::quick_xor::QuickXor;
 use crate::secrets::MemorySecrets;
-use crate::storage::{Checksum, ChecksumKind, FileEntry, Found, Reason, Storage, Unchecked};
+use crate::storage::{Checksum, ChecksumKind, Content, FileEntry, Found, NewFile, Reason, Storage, Unchecked};
 
 #[test]
 fn a_drive_has_one_key_however_it_is_written() {
@@ -719,4 +719,322 @@ async fn a_download_that_breaks_off_starts_again() {
     cloud.on("GET", &format!("{}/content", item_path("f1")), redirect).await;
     let checksum = storage.checksum(&entry, ChecksumKind::Blake3).await.unwrap();
     assert_eq!(checksum, Checksum::Blake3(blake3::hash(b"0123456789").into()));
+}
+
+// Creating files
+
+/// An account that takes in files, in the folder `Bilder`. What does not work
+/// is set up in front of it.
+struct Uploads {
+    cloud: Cloud,
+    /// Another server, as with the real OneDrive.
+    store: MockServer,
+    /// What arrived so far.
+    received: Arc<Mutex<Vec<u8>>>,
+}
+
+const MODIFIED: &str = "2024-07-01T10:00:00Z";
+
+fn new_file(path: &str) -> NewFile {
+    NewFile { path: path.into(), modified: MODIFIED.parse().unwrap(), work: "work-1".into() }
+}
+
+fn content(bytes: &[u8]) -> Content {
+    use std::io::Write;
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(bytes).unwrap();
+    Content::new(file, bytes.len() as u64, |_| Ok(()))
+}
+
+/// The first byte of a piece, its last one, and the size of the file.
+fn range(request: &Request) -> (usize, usize, usize) {
+    let range = request.headers["content-range"].to_str().unwrap().strip_prefix("bytes ").unwrap();
+    let (range, size) = range.split_once('/').unwrap();
+    let (start, end) = range.split_once('-').unwrap();
+    (start.parse().unwrap(), end.parse().unwrap(), size.parse().unwrap())
+}
+
+impl Uploads {
+    async fn start() -> Self {
+        let uploads = Self { cloud: Cloud::start().await, store: MockServer::start().await, received: Arc::default() };
+        let cloud = &uploads.cloud;
+        cloud.on("GET", "/v1.0/me/drive/root:/Bilder", ok(folder("d1", "Bilder"))).await;
+        cloud.on("GET", &item_path("d1:/a.jpg"), failed(404)).await;
+        let session = json!({"uploadUrl": format!("{}/upload?key=secret", uploads.store.uri())});
+        cloud.on("POST", &item_path("d1:/a.jpg:/createUploadSession"), ok(session)).await;
+        let received = uploads.received.clone();
+        let take = move |request: &Request| {
+            let mut received = received.lock().unwrap();
+            let (start, end, size) = range(request);
+            if start != received.len() || end - start + 1 != request.body.len() {
+                return failed(416);
+            }
+            received.extend(&request.body);
+            if received.len() < size {
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"nextExpectedRanges": [format!("{}-", received.len())]}))
+            } else {
+                ResponseTemplate::new(201).set_body_json(file("n1", "a.jpg", &received))
+            }
+        };
+        Mock::given(method("PUT")).respond_with(take).mount(&uploads.store).await;
+        let received = uploads.received.clone();
+        let status =
+            move |_: &Request| ok(json!({"nextExpectedRanges": [format!("{}-", received.lock().unwrap().len())]}));
+        Mock::given(method("GET")).respond_with(status).mount(&uploads.store).await;
+        Mock::given(method("DELETE")).respond_with(ResponseTemplate::new(204)).mount(&uploads.store).await;
+        uploads
+    }
+
+    fn storage(&self) -> OneDriveStorage {
+        self.cloud.storage("Bilder", &[], false)
+    }
+
+    async fn create(&self, bytes: &[u8]) -> Result<FileEntry> {
+        self.storage().create(&new_file("a.jpg"), &content(bytes)).await
+    }
+
+    /// Answers the next piece so.
+    async fn once(&self, answer: ResponseTemplate) {
+        let mock = Mock::given(method("PUT")).respond_with(answer);
+        mock.up_to_n_times(1).with_priority(1).mount(&self.store).await;
+    }
+
+    /// How often something was asked of the server for uploads. Waits for
+    /// what goes on in the background.
+    async fn asked(&self, verb: &str, expected: usize) -> usize {
+        for _ in 0..200 {
+            if self.count(verb).await >= expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        self.count(verb).await
+    }
+
+    async fn count(&self, verb: &str) -> usize {
+        let requests = self.store.received_requests().await.unwrap();
+        requests.iter().filter(|request| request.method.as_str() == verb).count()
+    }
+}
+
+/// Too large for one piece.
+fn large() -> Vec<u8> {
+    (0..12_000_000_u32).map(|i| (i % 251) as u8).collect()
+}
+
+#[tokio::test]
+async fn a_new_file_goes_up_in_pieces_and_keeps_its_date() {
+    let uploads = Uploads::start().await;
+    let storage = uploads.storage();
+    let entry = storage.create(&new_file("a.jpg"), &content(&large())).await.unwrap();
+    assert_eq!(*uploads.received.lock().unwrap(), large());
+    assert_eq!((&entry.path[..], entry.size, &entry.modified.to_string()[..]), ("a.jpg", 12_000_000, MODIFIED));
+    let pieces = uploads.store.received_requests().await.unwrap();
+    let ranges: Vec<_> = pieces.iter().map(range).collect();
+    assert_eq!(ranges.len(), 3);
+    assert!(ranges[..2].iter().all(|(start, end, _)| (end + 1 - start) % (320 * 1024) == 0), "{ranges:?}");
+    assert!(pieces.iter().all(|request| !request.headers.contains_key("authorization")), "the token stays with Graph");
+    let sessions = uploads.cloud.requests("POST").await;
+    let asked: Value = serde_json::from_slice(&sessions.last().unwrap().body).unwrap();
+    assert_eq!(asked["item"]["@microsoft.graph.conflictBehavior"], "fail");
+    assert_eq!(asked["item"]["fileSystemInfo"]["lastModifiedDateTime"], MODIFIED);
+    assert_eq!(uploads.count("DELETE").await, 0);
+
+    // OneDrive still works on the file, which makes another version of it.
+    let mut later = file("n1", "a.jpg", &large());
+    later["eTag"] = json!("\"n1,2\"");
+    uploads.cloud.on("GET", &item_path("n1"), ok(later)).await;
+    storage.verify(&entry).await.unwrap();
+    // Anybody else has to take it for changed.
+    assert!(matches!(uploads.storage().verify(&entry).await, Err(Error::Changed(_))));
+}
+
+#[tokio::test]
+async fn an_upload_goes_on_where_it_broke_off() {
+    let uploads = Uploads::start().await;
+    // The first piece does not get through, and asking for the state shows it.
+    uploads.once(failed(503)).await;
+    uploads.create(&large()).await.unwrap();
+    assert_eq!(*uploads.received.lock().unwrap(), large());
+    assert_eq!((uploads.count("PUT").await, uploads.count("GET").await), (4, 1));
+    assert_eq!(uploads.cloud.requests("POST").await.len(), 2, "one token and one session");
+}
+
+#[tokio::test]
+async fn a_piece_that_arrived_without_an_answer_is_not_sent_again() {
+    let uploads = Uploads::start().await;
+    let received = uploads.received.clone();
+    let mock = Mock::given(method("PUT")).respond_with(move |request: &Request| {
+        received.lock().unwrap().extend(&request.body);
+        failed(504)
+    });
+    mock.up_to_n_times(1).with_priority(1).mount(&uploads.store).await;
+    uploads.create(&large()).await.unwrap();
+    assert_eq!(*uploads.received.lock().unwrap(), large());
+    assert_eq!(uploads.count("PUT").await, 3);
+}
+
+/// The file is there, but the answer that says so got lost.
+#[tokio::test]
+async fn a_file_that_arrived_without_an_answer_is_found() {
+    let uploads = Uploads::start().await;
+    let done = Arc::new(AtomicUsize::new(0));
+    let is_done = done.clone();
+    let mock = Mock::given(method("PUT")).respond_with(move |_: &Request| {
+        is_done.fetch_add(1, Ordering::Relaxed);
+        failed(504)
+    });
+    mock.with_priority(1).mount(&uploads.store).await;
+    Mock::given(method("GET")).respond_with(failed(404)).with_priority(1).mount(&uploads.store).await;
+    let mock = Mock::given(method("GET")).and(path(item_path("d1:/a.jpg"))).respond_with(move |_: &Request| {
+        if done.load(Ordering::Relaxed) == 0 { failed(404) } else { ok(file("n1", "a.jpg", b"new")) }
+    });
+    mock.with_priority(1).mount(&uploads.cloud.server).await;
+    assert!(uploads.create(b"new").await.unwrap().id.ends_with("/n1"));
+    assert_eq!(uploads.count("PUT").await, 1);
+}
+
+#[tokio::test]
+async fn a_new_file_never_overwrites_another_in_onedrive() {
+    for there in [file("o1", "a.jpg", b"old"), file("o1", "a.jpg", b"longer"), folder("o1", "a.jpg")] {
+        let uploads = Uploads::start().await;
+        uploads.cloud.once("GET", &item_path("d1:/a.jpg"), ok(there)).await;
+        assert!(matches!(uploads.create(b"new").await, Err(Error::Taken(_))));
+        assert_eq!(uploads.count("PUT").await, 0);
+    }
+    // One with the very same content is what was wanted.
+    let uploads = Uploads::start().await;
+    uploads.cloud.once("GET", &item_path("d1:/a.jpg"), ok(file("o1", "a.jpg", b"new"))).await;
+    assert!(uploads.create(b"new").await.unwrap().id.ends_with("/o1"));
+    assert_eq!(uploads.count("PUT").await, 0);
+}
+
+/// Somebody takes the name while the file goes up.
+#[tokio::test]
+async fn a_name_that_is_taken_during_the_upload_is_not_overwritten() {
+    let uploads = Uploads::start().await;
+    uploads.once(failed(409)).await;
+    uploads.cloud.once("GET", &item_path("d1:/a.jpg"), failed(404)).await;
+    let mock = Mock::given(method("GET")).and(path(item_path("d1:/a.jpg")));
+    mock.respond_with(ok(file("o1", "a.jpg", b"old"))).with_priority(2).mount(&uploads.cloud.server).await;
+    assert!(matches!(uploads.create(b"new").await, Err(Error::Taken(_))));
+    assert_eq!(uploads.asked("DELETE", 1).await, 1, "what arrived is thrown away");
+}
+
+#[tokio::test]
+async fn an_account_without_space_says_so() {
+    let uploads = Uploads::start().await;
+    uploads.once(failed(507)).await;
+    assert!(matches!(uploads.create(b"new").await, Err(Error::Full(_))));
+    let uploads = Uploads::start().await;
+    uploads.cloud.once("POST", &item_path("d1:/a.jpg:/createUploadSession"), failed(507)).await;
+    assert!(matches!(uploads.create(b"new").await, Err(Error::Full(_))));
+}
+
+#[tokio::test]
+async fn without_a_connection_the_upload_gives_up_and_names_no_key() {
+    let uploads = Uploads::start().await;
+    Mock::given(method("PUT")).respond_with(failed(503)).with_priority(1).mount(&uploads.store).await;
+    let error = uploads.create(b"new").await.unwrap_err();
+    assert!(matches!(error, Error::Offline(_)), "{error:?}");
+    assert!(!format!("{error:?}").contains("secret"), "{error:?}");
+}
+
+/// SharePoint writes something into Office documents.
+#[tokio::test]
+async fn a_file_that_onedrive_changes_is_no_copy() {
+    let uploads = Uploads::start().await;
+    uploads.once(ResponseTemplate::new(201).set_body_json(file("n1", "a.jpg", b"new and more"))).await;
+    assert!(matches!(uploads.create(b"new").await, Err(Error::Altered(_))));
+}
+
+#[tokio::test]
+async fn a_date_that_onedrive_did_not_keep_is_set_again() {
+    let uploads = Uploads::start().await;
+    let mut wrong = file("n1", "a.jpg", b"new");
+    wrong["fileSystemInfo"]["lastModifiedDateTime"] = json!("2026-01-01T10:00:00Z");
+    uploads.once(ResponseTemplate::new(201).set_body_json(wrong)).await;
+    let mut right = file("n1", "a.jpg", b"new");
+    right["eTag"] = json!("\"n1,2\"");
+    uploads.cloud.on("PATCH", &item_path("n1"), ok(right)).await;
+    let entry = uploads.create(b"new").await.unwrap();
+    assert_eq!((&entry.modified.to_string()[..], &entry.version[..]), (MODIFIED, "\"n1,2\""));
+    let asked = uploads.cloud.requests("PATCH").await.remove(0);
+    assert_eq!(asked.headers["if-match"], "\"n1,1\"");
+}
+
+#[tokio::test]
+async fn an_upload_that_is_called_off_is_thrown_away() {
+    let uploads = Uploads::start().await;
+    uploads.once(ResponseTemplate::new(202).set_delay(Duration::from_secs(60))).await;
+    let (storage, new, content) = (uploads.storage(), new_file("a.jpg"), content(b"new"));
+    tokio::select! {
+        result = storage.create(&new, &content) => panic!("{result:?}"),
+        asked = uploads.asked("PUT", 1) => assert_eq!(asked, 1),
+    }
+    assert_eq!(uploads.asked("DELETE", 1).await, 1);
+}
+
+#[tokio::test]
+async fn folders_for_new_files_are_created_once() {
+    let uploads = Uploads::start().await;
+    let cloud = &uploads.cloud;
+    cloud.on("GET", &item_path("d1:/Neu"), failed(404)).await;
+    cloud.on("POST", &item_path("d1/children"), ResponseTemplate::new(201).set_body_json(folder("d2", "Neu"))).await;
+    // Somebody else is faster with this one.
+    cloud.once("GET", &item_path("d2:/Harz"), failed(404)).await;
+    cloud.on("GET", &item_path("d2:/Harz"), ok(folder("d3", "Harz"))).await;
+    cloud.on("POST", &item_path("d2/children"), failed(409)).await;
+    let session = json!({"uploadUrl": format!("{}/upload", uploads.store.uri())});
+    cloud.on("POST", &item_path("d3:/a.jpg:/createUploadSession"), ok(session)).await;
+    cloud.once("GET", &item_path("d3:/a.jpg"), failed(404)).await;
+    let storage = uploads.storage();
+    let entry = storage.create(&new_file("Neu/Harz/a.jpg"), &content(b"new")).await.unwrap();
+    assert_eq!(entry.path, "Neu/Harz/a.jpg");
+    // The next file needs nothing of that.
+    let before = cloud.server.received_requests().await.unwrap().len();
+    cloud.on("GET", &item_path("d3:/b.jpg"), ok(file("n2", "b.jpg", b"b"))).await;
+    storage.create(&new_file("Neu/Harz/b.jpg"), &content(b"b")).await.unwrap();
+    assert_eq!(cloud.server.received_requests().await.unwrap().len(), before + 1);
+
+    for path in ["../a.jpg", "Neu/../a.jpg", "Neu/..", "a:b/c.jpg"] {
+        let result = storage.create(&new_file(path), &content(b"new")).await;
+        assert!(matches!(result, Err(Error::Refused(_))), "{path}: {result:?}");
+    }
+}
+
+#[tokio::test]
+async fn nothing_goes_into_a_shared_folder_that_is_left_out() {
+    let uploads = Uploads::start().await;
+    uploads.cloud.on("GET", &item_path("d1:/Familie"), ok(shortcut("Familie", "b!Other", "s1", "folder"))).await;
+    let result = uploads.storage().create(&new_file("Familie/a.jpg"), &content(b"new")).await;
+    assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+    // With shared folders, it goes there.
+    let theirs = |item: &str| format!("/v1.0/drives/b!Other/items/{item}");
+    let mut there = file("n1", "a.jpg", b"new");
+    there["parentReference"]["driveId"] = json!("b!Other");
+    uploads.cloud.on("GET", &theirs("s1:/a.jpg"), ok(there)).await;
+    let storage = uploads.cloud.storage("Bilder", &[], true);
+    let entry = storage.create(&new_file("Familie/a.jpg"), &content(b"new")).await.unwrap();
+    assert!(storage.shared(&entry));
+}
+
+#[tokio::test]
+async fn a_download_for_a_copy_is_whole_or_an_error() {
+    let folder = tempfile::tempdir().unwrap();
+    let cloud = Cloud::start().await;
+    let bytes = vec![7; 300_000];
+    let (storage, entry) = cloud.one_file(&bytes).await;
+    let _store = with_download(&cloud, ResponseTemplate::new(200).set_body_bytes(bytes.clone())).await;
+    let content = storage.content(&entry, folder.path()).await.unwrap();
+    assert_eq!(content.sums(&|| false).unwrap().quick_xor, quick_xor(&bytes));
+
+    // The still picture of a Live Photo.
+    let cloud = Cloud::start().await;
+    let (storage, entry) = cloud.one_file(b"picture and video").await;
+    let _store = with_download(&cloud, ResponseTemplate::new(200).set_body_bytes("picture")).await;
+    let result = storage.content(&entry, folder.path()).await.map(|content| content.size());
+    assert!(matches!(result, Err(Error::NotWhole(_))), "{result:?}");
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0, "nothing stays on this computer");
 }

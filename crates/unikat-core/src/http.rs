@@ -1,9 +1,14 @@
 //! The HTTP client, with a time limit for every wait.
 
+use std::pin::pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use futures_util::stream;
+use reqwest::header::CONTENT_LENGTH;
 use reqwest::redirect::{Action, Attempt, Policy};
-use reqwest::{Client, Response};
+use reqwest::{Body, Client, ClientBuilder, RequestBuilder, Response};
 use url::{Host, Url};
 
 use crate::{Error, Result};
@@ -26,13 +31,84 @@ pub(crate) fn client() -> Result<Client> {
 
 /// [`client`] with another limit, for tests.
 pub(crate) fn client_within(silence: Duration) -> Result<Client> {
+    build(builder().read_timeout(silence))
+}
+
+fn builder() -> ClientBuilder {
     Client::builder()
         .user_agent(concat!("Unikat/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(CONNECT)
-        .read_timeout(silence)
         .redirect(Policy::custom(follow))
-        .build()
-        .map_err(|error| Error::Internal(describe(error)))
+}
+
+fn build(builder: ClientBuilder) -> Result<Client> {
+    builder.build().map_err(|error| Error::Internal(describe(error)))
+}
+
+/// Sends large bodies. The limit of [`client`] also counts while a body is
+/// sent, which would cut off slow lines, so this has one of its own.
+#[derive(Debug, Clone)]
+pub(crate) struct Uploader {
+    http: Client,
+    silence: Duration,
+}
+
+impl Uploader {
+    pub fn new() -> Result<Self> {
+        Self::within(SILENCE)
+    }
+
+    /// The same with another limit, for tests.
+    pub fn within(silence: Duration) -> Result<Self> {
+        Ok(Self { http: build(builder())?, silence })
+    }
+
+    pub fn http(&self) -> &Client {
+        &self.http
+    }
+
+    /// Sends the request with this body, and waits for the head of the answer.
+    /// The rest of the answer is up to [`Self::read`].
+    pub async fn send(&self, request: RequestBuilder, body: Arc<Vec<u8>>) -> Result<Response> {
+        const PIECE: usize = 16 * 1024;
+        let sent = Arc::new(AtomicUsize::new(0));
+        let length = body.len();
+        let pieces = {
+            let sent = sent.clone();
+            (0..length).step_by(PIECE).map(move |start| {
+                sent.store(start + 1, Ordering::Relaxed);
+                Ok::<_, std::convert::Infallible>(body[start..(start + PIECE).min(length)].to_vec())
+            })
+        };
+        let request = request.header(CONTENT_LENGTH, length).body(Body::wrap_stream(stream::iter(pieces)));
+        let mut answer = pin!(request.send());
+        let (mut before, mut quiet) = (0, 0);
+        loop {
+            match tokio::time::timeout(self.silence, &mut answer).await {
+                Ok(answer) => return answer.map_err(offline),
+                Err(_) => {
+                    let now = sent.load(Ordering::Relaxed);
+                    quiet = if now == before { quiet + 1 } else { 0 };
+                    // The system still sends the end of the body after it took
+                    // all of it in, and does not say how far it is.
+                    if quiet >= if now + PIECE > length { 3 } else { 1 } {
+                        return Err(silent());
+                    }
+                    before = now;
+                }
+            }
+        }
+    }
+
+    /// The whole answer, like [`read`].
+    pub async fn read(&self, response: Response) -> Result<Vec<u8>> {
+        // Answers to uploads are short.
+        tokio::time::timeout(self.silence, read(response)).await.unwrap_or_else(|_| Err(silent()))
+    }
+}
+
+fn silent() -> Error {
+    Error::Offline("the server does not answer".into())
 }
 
 /// Follows redirects, but never to an open connection: file contents and
@@ -163,5 +239,43 @@ mod tests {
         let error = read(answer).await.unwrap_err();
         assert!(matches!(&error, Error::Offline(_)), "{error:?}");
         assert!(!error.to_string().contains("secret-path"));
+    }
+
+    /// Reads so many bytes per pause, and answers once it has the whole body.
+    async fn sipping(pause: Duration, body: usize, reads: usize) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut left = body;
+            for _ in 0..reads {
+                if left == 0 {
+                    break;
+                }
+                tokio::time::sleep(pause).await;
+                let mut piece = vec![0; body / 10];
+                left = left.saturating_sub(stream.read(&mut piece).await.unwrap());
+            }
+            if left == 0 {
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn slow_uploads_go_on_and_silent_ones_end() {
+        const SHORT: Duration = Duration::from_millis(300);
+        // More than the system takes in at once.
+        const BODY: usize = 20_000_000;
+        let uploads = Uploader::within(SHORT).unwrap();
+        let started = std::time::Instant::now();
+        let send = |url: String| uploads.send(uploads.http().put(url), Arc::new(vec![7; BODY]));
+        let answer = send(sipping(SHORT / 4, BODY, 200).await).await;
+        let answer = uploads.read(answer.unwrap()).await.unwrap();
+        assert_eq!(answer, b"ok");
+        assert!(started.elapsed() > SHORT * 2, "longer than a silence may take");
+        assert!(matches!(send(sipping(SHORT / 4, BODY, 2).await).await, Err(Error::Offline(_))));
     }
 }

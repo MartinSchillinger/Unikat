@@ -5,7 +5,10 @@
 //! is the ETag, which changes with everything about the file, so one that was
 //! only renamed or moved since the search is left alone too.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{self, ErrorKind};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -16,18 +19,21 @@ use reqwest::StatusCode;
 use reqwest::header::{HeaderValue, IF_MATCH};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use std::sync::Arc;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use url::Url;
 
 use super::drive_key;
 use super::session::{Later, Session};
 use crate::names::Folders;
 use crate::quick_xor::QuickXor;
-use crate::storage::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Reason, Storage, Unchecked};
+use crate::storage::local::on_thread;
+use crate::storage::{
+    Checksum, ChecksumKind, Content, FileEntry, FileIdentity, Found, NewFile, Reason, Storage, Unchecked,
+};
 use crate::{Error, Result, http};
 
 /// What Unikat has to know about files and folders.
-const FIELDS: &str = "$select=id,name,size,eTag,file,folder,package,bundle,deleted,remoteItem,fileSystemInfo,\
+pub(super) const FIELDS: &str = "$select=id,name,size,eTag,file,folder,package,bundle,deleted,remoteItem,fileSystemInfo,\
                       lastModifiedDateTime,parentReference";
 
 /// How many requests run at the same time. More of them only make OneDrive
@@ -36,15 +42,19 @@ const PARALLEL: usize = 4;
 
 /// A folder in OneDrive with everything below it.
 pub struct OneDriveStorage {
-    session: Arc<Session>,
-    folder: String,
+    pub(super) session: Arc<Session>,
+    pub(super) folder: String,
     excluded: Folders,
-    shared: bool,
+    pub(super) shared: bool,
+    /// Where the folders are that got new files, by path.
+    pub(super) folders: tokio::sync::Mutex<HashMap<String, Location>>,
+    /// The ids of the files that were created here.
+    pub(super) made: Mutex<HashSet<String>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Item {
+pub(super) struct Item {
     id: Option<String>,
     name: Option<String>,
     size: Option<i64>,
@@ -101,9 +111,9 @@ struct Page {
 
 /// Where a file or folder is, whatever its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Location {
+pub(super) struct Location {
     /// As [`drive_key`] writes it.
-    drive: String,
+    pub(super) drive: String,
     item: String,
 }
 
@@ -127,8 +137,17 @@ impl Location {
         if self.drive.starts_with("b!") { self.id() } else { self.id().to_ascii_lowercase() }
     }
 
-    fn url(&self, session: &Session, more: &[&str], query: &str) -> Url {
+    pub(super) fn url(&self, session: &Session, more: &[&str], query: &str) -> Url {
         let mut path = vec!["drives", &self.drive, "items", &self.item];
+        path.extend(more);
+        session.url(&path, query)
+    }
+
+    /// The address of something in this folder, by its name.
+    pub(super) fn child_url(&self, session: &Session, name: &str, more: &[&str], query: &str) -> Url {
+        let item = format!("{}:", self.item);
+        let name = if more.is_empty() { name.to_owned() } else { format!("{name}:") };
+        let mut path = vec!["drives", &self.drive, "items", &item, &name];
         path.extend(more);
         session.url(&path, query)
     }
@@ -139,7 +158,7 @@ impl Location {
 }
 
 /// The item at a path in the account's own OneDrive.
-async fn find(session: &Session, folder: &str) -> Result<Item> {
+pub(super) async fn find(session: &Session, folder: &str) -> Result<Item> {
     let names: Vec<_> = folder.split('/').filter(|name| !name.is_empty()).collect();
     // These would lead to another folder than the one that was asked for.
     if names.iter().any(|name| matches!(*name, "." | "..")) {
@@ -183,11 +202,26 @@ fn page(session: &Session, page: Page, url: &Url) -> Result<Page> {
 }
 
 impl Item {
-    fn is_folder(&self) -> bool {
+    pub(super) fn is_folder(&self) -> bool {
         self.folder.is_some() && self.remote_item.is_none() && self.bundle.is_none() && self.package.is_none()
     }
 
-    fn location(&self, drive: &str) -> Option<Location> {
+    pub(super) fn is_file(&self) -> bool {
+        self.file.is_some() && self.remote_item.is_none() && self.package.is_none()
+    }
+
+    pub(super) fn has_size(&self, size: u64) -> bool {
+        self.size.is_some_and(|own| u64::try_from(own) == Ok(size))
+    }
+
+    /// Where a shortcut leads, if this is one. The inner `None` is a shortcut
+    /// that leads to no folder.
+    #[allow(clippy::option_option)]
+    pub(super) fn shortcut(&self) -> Option<Option<Location>> {
+        self.remote_item.as_ref().map(|remote| remote.location().filter(|_| remote.folder.is_some()))
+    }
+
+    pub(super) fn location(&self, drive: &str) -> Option<Location> {
         let drive = self.parent_reference.as_ref().and_then(|parent| parent.drive_id.as_deref()).unwrap_or(drive);
         Some(Location::new(drive, self.id.as_deref()?))
     }
@@ -202,7 +236,7 @@ impl Item {
     }
 
     /// The file as an entry, or why it is none.
-    fn entry(&self, location: &Location, path: String) -> std::result::Result<FileEntry, Reason> {
+    pub(super) fn entry(&self, location: &Location, path: String) -> std::result::Result<FileEntry, Reason> {
         let missing = |what| Reason::Unreadable(format!("OneDrive does not say its {what}"));
         let modified = self.file_system_info.as_ref().and_then(|info| info.last_modified_date_time);
         Ok(FileEntry {
@@ -216,9 +250,16 @@ impl Item {
     }
 }
 
+impl RemoteItem {
+    fn location(&self) -> Option<Location> {
+        let drive = self.parent_reference.as_ref()?.drive_id.as_deref()?;
+        Some(Location::new(drive, self.id.as_deref()?))
+    }
+}
+
 /// Whether a name can be used on every system. Others would lead somewhere
 /// else as part of a path.
-fn is_name(name: &str) -> bool {
+pub(super) fn is_name(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0'])
 }
 
@@ -269,11 +310,9 @@ impl Listing<'_> {
         if !self.storage.shared {
             return self.unchecked(path, Reason::Shared);
         }
-        let drive = remote.parent_reference.as_ref().and_then(|parent| parent.drive_id.as_deref());
-        let (Some(drive), Some(item)) = (drive, &remote.id) else {
+        let Some(location) = remote.location() else {
             return self.unchecked(path, Reason::Unreadable("OneDrive does not say where it is".into()));
         };
-        let location = Location::new(drive, item);
         if remote.folder.is_some() {
             self.add_folder(location, path);
         } else {
@@ -341,11 +380,23 @@ impl Listing<'_> {
 
 impl OneDriveStorage {
     pub(super) fn new(session: Arc<Session>, folder: &str, excluded: &[String], shared: bool) -> Self {
-        Self { session, folder: folder.to_owned(), excluded: Folders::new(excluded), shared }
+        Self {
+            session,
+            folder: folder.to_owned(),
+            excluded: Folders::new(excluded),
+            shared,
+            folders: tokio::sync::Mutex::default(),
+            made: Mutex::default(),
+        }
     }
 
     /// The file as it is now. Fails if it is not as it was found.
     async fn unchanged(&self, file: &FileEntry) -> Result<Location> {
+        self.unchanged_but(file, |now| now == file).await
+    }
+
+    /// The same if only this has to be true of the file.
+    async fn unchanged_but(&self, file: &FileEntry, same: impl Fn(&FileEntry) -> bool) -> Result<Location> {
         let location = Location::of(file)?;
         let answer = self.session.get(location.url(&self.session, &[], FIELDS)).await?;
         if answer.status == StatusCode::NOT_FOUND {
@@ -356,13 +407,14 @@ impl OneDriveStorage {
             return Err(Error::Gone(file.path.clone()));
         }
         match item.entry(&location, file.path.clone()) {
-            Ok(now) if now == *file => Ok(location),
+            Ok(now) if same(&now) => Ok(location),
             _ => Err(Error::Changed(file.path.clone())),
         }
     }
 
-    /// Downloads the file and sums it up on the way. Nothing is kept.
-    async fn download(&self, file: &FileEntry) -> Result<Checksum> {
+    /// Downloads the file and sums it up on the way. Nothing is kept, unless
+    /// there is a file for it.
+    async fn download(&self, file: &FileEntry, mut to: Option<&mut tokio::fs::File>) -> Result<Checksum> {
         let location = self.unchanged(file).await?;
         let url = location.url(&self.session, &["content"], "");
         let mut attempts = self.session.attempts();
@@ -379,6 +431,10 @@ impl OneDriveStorage {
             } else if response.status() != StatusCode::OK {
                 return Err(Error::Refused(format!("HTTP {}", response.status().as_u16())));
             }
+            if let Some(to) = &mut to {
+                to.rewind().await?;
+                to.set_len(0).await?;
+            }
             let (mut size, mut quick_xor, mut blake3) = (0, QuickXor::new(), blake3::Hasher::new());
             loop {
                 match response.chunk().await {
@@ -386,6 +442,9 @@ impl OneDriveStorage {
                         size += piece.len() as u64;
                         quick_xor.update(&piece);
                         blake3.update(&piece);
+                        if let Some(to) = &mut to {
+                            to.write_all(&piece).await?;
+                        }
                     }
                     Ok(None) => break,
                     Err(error) => {
@@ -394,6 +453,9 @@ impl OneDriveStorage {
                         continue 'attempts;
                     }
                 }
+            }
+            if let Some(to) = &mut to {
+                to.flush().await?;
             }
             if size == file.size && Some(Checksum::QuickXor(quick_xor.finish())) == file.checksum {
                 return Ok(Checksum::Blake3(blake3.finalize().into()));
@@ -432,7 +494,7 @@ impl Storage for OneDriveStorage {
                     self.unchanged(file).await?;
                     file.checksum.ok_or_else(|| Error::Changed(file.path.clone()))
                 }
-                ChecksumKind::Blake3 => self.download(file).await,
+                ChecksumKind::Blake3 => self.download(file, None).await,
             }
         })
     }
@@ -447,7 +509,14 @@ impl Storage for OneDriveStorage {
     }
 
     fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move { self.unchanged(file).await.map(|_| ()) })
+        Box::pin(async move {
+            // OneDrive goes on working on a new file for a while, which changes
+            // its version but not its content.
+            let is_new = self.made.lock().unwrap_or_else(PoisonError::into_inner).contains(&file.id);
+            let same =
+                |now: &FileEntry| now == file || is_new && (now.size, now.checksum) == (file.size, file.checksum);
+            self.unchanged_but(file, same).await.map(|_| ())
+        })
     }
 
     fn trash<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
@@ -489,5 +558,28 @@ impl Storage for OneDriveStorage {
     /// request for deleting for good also cannot check the version.
     fn delete_forever<'a>(&'a self, _: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Refused("files in OneDrive only go to its trash".into())) })
+    }
+
+    fn content<'a>(&'a self, file: &'a FileEntry, folder: &'a Path) -> BoxFuture<'a, Result<Content>> {
+        Box::pin(async move {
+            let folder = folder.to_owned();
+            let kept = on_thread(move |_| Ok(tempfile::tempfile_in(folder)?)).await?;
+            let mut kept = tokio::fs::File::from_std(kept);
+            let whole = self.download(file, Some(&mut kept)).await.map_err(|error| match error {
+                Error::Io(error) if error.kind() == ErrorKind::StorageFull => Error::Full(file.path.clone()),
+                error => error,
+            })?;
+            let content = Content::new(kept.into_std().await, file.size, |_| Ok(()));
+            // This computer can fail, too.
+            let read = content.clone();
+            if on_thread(move |stop| read.sums(stop)).await?.get(ChecksumKind::Blake3) != whole {
+                return Err(io::Error::new(ErrorKind::InvalidData, "the download was not kept properly").into());
+            }
+            Ok(content)
+        })
+    }
+
+    fn create<'a>(&'a self, new: &'a NewFile, content: &'a Content) -> BoxFuture<'a, Result<FileEntry>> {
+        Box::pin(self.upload(new, content))
     }
 }

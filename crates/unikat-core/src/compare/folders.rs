@@ -166,8 +166,8 @@ pub struct FolderHit {
 }
 
 impl Comparison {
-    /// The folders of both places, each with its counterpart: the one at the
-    /// same path, or else the one that holds most of its files, if that is at
+    /// The folders of both places, each with its counterpart: the one the user
+    /// chose with [`Self::assign`], or the one at the same path, or else the one that holds most of its files, if that is at
     /// least half of them. Several folders can have the same counterpart.
     /// Within a single place there are none.
     pub fn folder_pairs(&self) -> Vec<FolderPair> {
@@ -183,7 +183,9 @@ impl Comparison {
         }
         for target in self.folders.at(Side::Target).folders.keys() {
             if !paired.contains(&target[..]) {
-                pairs.push((self.counterpart(Side::Target, target), Some(target)));
+                // One that the user gave to another folder is taken.
+                let is_free = |source: &&str| !self.assigned[side_index(Side::Source)].contains_key(*source);
+                pairs.push((self.counterpart(Side::Target, target).filter(is_free), Some(target)));
             }
         }
         pairs.into_iter().map(|(source, target)| self.compare_folders(source, target)).collect()
@@ -221,7 +223,36 @@ impl Comparison {
         hits
     }
 
+    /// Says that two folders belong together, whatever they hold: `path` on this
+    /// side and `other` on the other one. Says `false` if one of them was not
+    /// found. What was to be transferred from them has to be chosen again.
+    #[must_use]
+    pub fn assign(&mut self, side: Side, path: &str, other: &str) -> bool {
+        let is_known = |side, path| self.folders.at(side).folders.contains_key(path);
+        if !is_known(side, path) || !is_known(side.other(), other) {
+            return false;
+        }
+        for (side, path) in [(side, path), (side.other(), other)] {
+            for id in &self.folders.at(side).folders[path].files {
+                self.marks.remove(id);
+            }
+        }
+        let [here, there] = [side_index(side), side_index(side.other())];
+        if let Some(before) = self.assigned[here].insert(path.to_owned(), other.to_owned()) {
+            self.assigned[there].remove(&before);
+        }
+        if let Some(before) = self.assigned[there].insert(other.to_owned(), path.to_owned())
+            && before != path
+        {
+            self.assigned[here].remove(&before);
+        }
+        true
+    }
+
     fn counterpart(&self, side: Side, path: &str) -> Option<&str> {
+        if let Some(assigned) = self.assigned[side_index(side)].get(path) {
+            return Some(assigned);
+        }
         let there = self.folders.at(side.other());
         if let Some(same) = there.at_path(path) {
             return Some(same);
@@ -267,13 +298,22 @@ impl Comparison {
                 result.common += 1;
             } else if !copies.is_empty() {
                 result.elsewhere.push(id);
-            } else if self.may_be_unchecked(side.other(), id, other) {
-                result.unclear.push(id);
-            } else {
+            } else if self.is_missing(id, other) {
                 result.missing.push(id);
+            } else {
+                result.unclear.push(id);
             }
         }
         Some(result)
+    }
+
+    /// Whether the content of a file is nowhere on the other side, for certain.
+    /// `folder` is where it would belong there.
+    pub(super) fn is_missing(&self, id: FileId, folder: Option<&str>) -> bool {
+        let file = &self.files[id.0];
+        file.content.is_some()
+            && self.same_content(file.side.other(), id).is_empty()
+            && !self.may_be_unchecked(file.side.other(), id, folder)
     }
 
     /// Whether a file that was not found on this side could be among what was

@@ -412,3 +412,187 @@ async fn work_stops_when_nobody_waits_for_it() {
     drop(work);
     has_ended.recv_timeout(Duration::from_secs(10)).unwrap();
 }
+
+// Creating files
+
+fn new_file(path: &str) -> NewFile {
+    let modified = Timestamp::from_second(1_700_000_000).unwrap();
+    NewFile { path: path.into(), modified, work: "work-1".into() }
+}
+
+fn content(bytes: &[u8]) -> Content {
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(bytes).unwrap();
+    Content::new(file, bytes.len() as u64, |_| Ok(()))
+}
+
+impl Setup {
+    /// Everything that is there, folders and hidden files too.
+    fn everything(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        let mut folders = vec![self.top.join("place")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let shown = path.strip_prefix(self.top.join("place")).unwrap().to_str().unwrap().replace('\\', "/");
+                if path.is_dir() && !path.is_symlink() {
+                    folders.push(path);
+                }
+                all.push(shown);
+            }
+        }
+        all.sort();
+        all
+    }
+}
+
+#[tokio::test]
+async fn a_new_file_has_the_content_and_the_date_of_its_original() {
+    let setup = Setup::new();
+    let long: Vec<u8> = (0..PIECE * 2 + 5).map(|i| (i % 251) as u8).collect();
+    setup.write("a.jpg", &long);
+    let storage = setup.open().await;
+    let original = list(&storage).await.0.remove(0);
+    let content = storage.content(&original, Path::new("")).await.unwrap();
+    let new = NewFile { modified: original.modified, ..new_file("2024/Früh ling/b.jpg") };
+    let entry = storage.create(&new, &content).await.unwrap();
+    assert_eq!(fs::read(setup.path("2024/Früh ling/b.jpg")).unwrap(), long);
+    let (files, _) = list(&storage).await;
+    assert_eq!(files[0], entry);
+    assert_eq!((entry.size, entry.modified), (original.size, original.modified));
+    storage.verify(&entry).await.unwrap();
+    let empty = storage.create(&new_file("leer.txt"), &self::content(b"")).await.unwrap();
+    assert_eq!(empty.size, 0);
+    assert_eq!(setup.everything(), ["2024", "2024/Früh ling", "2024/Früh ling/b.jpg", "a.jpg", "leer.txt"]);
+}
+
+#[tokio::test]
+async fn a_new_file_never_overwrites_another() {
+    let setup = Setup::new();
+    setup.write("a.jpg", "old");
+    setup.write("same.jpg", "new");
+    fs::create_dir(setup.path("folder")).unwrap();
+    let storage = setup.open().await;
+    for path in ["a.jpg", "folder"] {
+        let result = storage.create(&new_file(path), &content(b"new")).await;
+        assert!(matches!(result, Err(Error::Taken(_))), "{result:?}");
+    }
+    assert_eq!(fs::read(setup.path("a.jpg")).unwrap(), b"old");
+    // One with the very same content is what was wanted.
+    let before = fs::metadata(setup.path("same.jpg")).unwrap().modified().unwrap();
+    storage.create(&new_file("same.jpg"), &content(b"new")).await.unwrap();
+    assert_eq!(fs::metadata(setup.path("same.jpg")).unwrap().modified().unwrap(), before);
+    assert_eq!(setup.everything(), ["a.jpg", "folder", "same.jpg"]);
+}
+
+/// The name is taken in the moment in which the copy is complete.
+#[tokio::test]
+async fn a_name_that_is_taken_at_the_last_moment_is_not_overwritten() {
+    let setup = Setup::new();
+    let storage = setup.open().await;
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"new").unwrap();
+    let path = setup.path("a.jpg");
+    let content = Content::new(file, 3, move |_| Ok(fs::write(&path, "faster")?));
+    let result = storage.create(&new_file("a.jpg"), &content).await;
+    assert!(matches!(result, Err(Error::Taken(_))), "{result:?}");
+    assert_eq!(fs::read(setup.path("a.jpg")).unwrap(), b"faster");
+    assert_eq!(setup.everything(), ["a.jpg"]);
+}
+
+#[tokio::test]
+async fn an_original_that_changes_while_it_is_copied_leaves_nothing_behind() {
+    let setup = Setup::new();
+    setup.write("a.jpg", "old");
+    let storage = setup.open().await;
+    let original = list(&storage).await.0.remove(0);
+    let content = storage.content(&original, Path::new("")).await.unwrap();
+    setup.write("a.jpg", "longer than before");
+    let result = storage.create(&new_file("b.jpg"), &content).await;
+    assert!(matches!(result, Err(Error::Changed(_))), "{result:?}");
+    assert!(matches!(storage.content(&original, Path::new("")).await, Err(Error::Changed(_))));
+    assert_eq!(setup.everything(), ["a.jpg"]);
+}
+
+#[tokio::test]
+async fn what_an_interrupted_copy_left_is_no_file_and_is_replaced() {
+    let setup = Setup::new();
+    setup.write(".unikat-work-1.part", "hal");
+    setup.write(".unikat-work-2.part", "half");
+    let storage = setup.open().await;
+    assert_eq!(list(&storage).await, (vec![], vec![]));
+    storage.create(&new_file("a.jpg"), &content(b"whole")).await.unwrap();
+    // The other one can belong to a copy that is still under way.
+    assert_eq!(setup.everything(), [".unikat-work-2.part", "a.jpg"]);
+}
+
+#[tokio::test]
+async fn a_copy_that_is_called_off_leaves_nothing_behind() {
+    let setup = Setup::new();
+    let storage = setup.open().await;
+    let (reached, wait) = channel::channel();
+    let (go_on, blocked) = channel::channel::<()>();
+    let blocked = Mutex::new(blocked);
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"new").unwrap();
+    let content = Content::new(file, 3, move |_| {
+        reached.send(()).unwrap();
+        blocked.lock().unwrap().recv().ok();
+        Ok(())
+    });
+    let new = new_file("a.jpg");
+    let created = tokio::time::timeout(Duration::from_millis(50), storage.create(&new, &content)).await;
+    assert!(created.is_err(), "it is still at it");
+    wait.recv().unwrap();
+    drop(go_on);
+    for _ in 0..500 {
+        if setup.everything().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{:?} is still there", setup.everything());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_file_never_lands_outside_the_folder() {
+    let setup = Setup::new();
+    fs::create_dir(setup.top.join("outside")).unwrap();
+    std::os::unix::fs::symlink(setup.top.join("outside"), setup.path("link")).unwrap();
+    setup.write("file", "");
+    let storage = setup.open().await;
+    for path in ["link/a.jpg", "../outside/a.jpg", "file/a.jpg", "x/../../outside/a.jpg", "x/.."] {
+        let result = storage.create(&new_file(path), &content(b"new")).await;
+        assert!(matches!(result, Err(Error::Io(_))), "{path}: {result:?}");
+    }
+    assert_eq!(fs::read_dir(setup.top.join("outside")).unwrap().count(), 0);
+}
+
+#[test]
+fn windows_takes_fewer_names() {
+    for name in ["a.jpg", "Früh ling", ".profile", "console.txt", "COM10", "a.b.c"] {
+        assert!(is_usable(name, true) && is_usable(name, false), "{name}");
+    }
+    for name in ["a:b.jpg", "what?.jpg", "con", "NUL.txt", "lpt1.jpg", "end.", "end ", "a\\b", "tab\t"] {
+        assert!(!is_usable(name, true) && is_usable(name, false), "{name}");
+    }
+    for name in ["", ".", "..", "a/b", "a\0b"] {
+        assert!(!is_usable(name, true) && !is_usable(name, false), "{name:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_locked_folder_is_an_error_of_its_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    fs::create_dir(setup.path("locked")).unwrap();
+    fs::set_permissions(setup.path("locked"), fs::Permissions::from_mode(0o500)).unwrap();
+    // Root may do everything.
+    if File::create(setup.path("locked/test")).is_ok() {
+        return;
+    }
+    let result = setup.open().await.create(&new_file("locked/a.jpg"), &content(b"new")).await;
+    assert!(matches!(&result, Err(Error::Io(error)) if error.kind() == ErrorKind::PermissionDenied), "{result:?}");
+}
