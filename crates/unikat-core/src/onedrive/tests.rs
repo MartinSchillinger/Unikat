@@ -1029,6 +1029,8 @@ async fn a_download_for_a_copy_is_whole_or_an_error() {
     let _store = with_download(&cloud, ResponseTemplate::new(200).set_body_bytes(bytes.clone())).await;
     let content = storage.content(&entry, folder.path()).await.unwrap();
     assert_eq!(content.sums(&|| false).unwrap().quick_xor, quick_xor(&bytes));
+    // Windows lists a temporary file until it is closed.
+    drop(content);
 
     // The still picture of a Live Photo.
     let cloud = Cloud::start().await;

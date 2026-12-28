@@ -579,8 +579,11 @@ impl Missing {
             () = self.target.stuck.notified() => {}
         }
         self.target.is_stuck.store(false, Ordering::Relaxed);
-        assert_eq!(log::read(run.path()).unwrap().states, [State::Copying]);
-        run.path().to_owned()
+        let path = run.path().to_owned();
+        // On Windows, nobody can read the log while the run has it locked.
+        drop(run);
+        assert_eq!(log::read(&path).unwrap().states, [State::Copying]);
+        path
     }
 }
 
