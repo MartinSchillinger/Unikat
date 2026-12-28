@@ -182,6 +182,7 @@ found-rule-folder = Regel: Die Datei in „{ $folder }“ bleibt. Abweichungen g
 found-rule-ask = Regel: Du entscheidest bei jedem Treffer.
 found-hint = Ein Klick auf eine Kopie behält sie, die anderen werden gelöscht. Bisher ist nichts gelöscht.
 found-dry-run = Probelauf ansehen
+found-judge = Einzeln beurteilen
 found-none = Unikat hat keine Duplikate gefunden.
 found-none-open = Es ist nichts zu entscheiden.
 found-unchecked-text = Diese Dateien und Ordner konnte Unikat nicht vergleichen. Sie bleiben unverändert liegen.
@@ -282,6 +283,59 @@ folders-find-more = { $count ->
    *[other] { $count } weitere Ordner haben weniger gemeinsam.
 }
 folders-find-choose = Diesen Ordner abgleichen
+
+judge-title = Welches bleibt? Bild { $number } von { $total }
+judge-title-file = Welche bleibt? Datei { $number } von { $total }
+judge-keep-left = Links behalten
+judge-keep-right = Rechts behalten
+judge-keep-both = Beide behalten
+judge-keep-all = Alle { $count } behalten
+judge-skip = Überspringen
+judge-undo = Zurück
+judge-undo-last = Letztes Urteil zurücknehmen
+judge-details = { $name }, { $size }, geändert am { $date }
+judge-hint-two = Beide Dateien sind identisch. Du wählst, welche davon bleibt.
+judge-hint-first = Von dieser Datei gibt es { $count } Kopien. Deine Wahl tritt danach gegen die nächste an.
+judge-hint-next = Von dieser Datei gibt es { $count } Kopien. Links steht deine Wahl, rechts die nächste Kopie.
+judge-hint-last = Von dieser Datei gibt es { $count } Kopien. Links steht deine Wahl, rechts die letzte Kopie.
+judge-strip = Verlauf
+judge-word-now = jetzt
+judge-word-one = gewählt
+judge-word-all = alle
+judge-word-open = offen
+judge-done = Fertig
+judge-done-title = { $count ->
+    [one] Eine Datei durchgesehen
+   *[other] Alle { $count } Dateien durchgesehen
+}
+judge-sum-source = { $count ->
+    [one] 1 bleibt in der Quelle
+   *[other] { $count } bleiben in der Quelle
+}
+judge-sum-target = { $count ->
+    [one] 1 bleibt im Ziel
+   *[other] { $count } bleiben im Ziel
+}
+judge-sum-one = { $count ->
+    [one] Von 1 bleibt eine Kopie
+   *[other] Von { $count } bleibt je eine Kopie
+}
+judge-sum-all = { $count ->
+    [one] 1 bleibt mit allen Kopien
+   *[other] { $count } bleiben mit allen Kopien
+}
+judge-sum-open = { $count ->
+    [one] 1 ist noch offen
+   *[other] { $count } sind noch offen
+}
+judge-nothing-deleted = Gelöscht wird erst, wenn du nach dem Probelauf zustimmst.
+judge-next-folder = Weiter mit „{ $folder }“
+
+preview-loading = Bild wird geladen …
+preview-none = Dieses Format kann Unikat nicht anzeigen.
+preview-changed = Diese Datei wurde seit der Suche geändert oder gelöscht.
+preview-failed = Das Bild lässt sich nicht laden: { $details }
+preview-retry = Erneut versuchen
 
 reason-placeholder = Liegt nur in der Cloud und nicht auf diesem Rechner
 reason-no-checksum = OneDrive liefert keine Prüfsumme

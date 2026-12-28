@@ -29,6 +29,8 @@ mod dry_run;
 mod duplicates;
 #[path = "ui/folders.rs"]
 mod folders;
+#[path = "ui/judge.rs"]
+mod judge;
 #[path = "ui/rules.rs"]
 mod rules;
 #[path = "ui/setup.rs"]

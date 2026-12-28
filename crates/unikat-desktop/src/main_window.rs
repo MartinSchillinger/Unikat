@@ -7,6 +7,7 @@ mod duplicates;
 mod file_list;
 mod folder_search;
 mod folders;
+mod judge;
 mod logs;
 mod rules;
 mod settings;
@@ -29,12 +30,14 @@ use crate::accounts::Accounts;
 use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings, Quit};
 use crate::deletion::{Deletion, Ended};
 use crate::i18n::{t, t_args};
+use crate::previews::Previews;
 use crate::search_run::SearchRun;
 use crate::{controls, format, rule_library, search_run, theme, title_bar, toast};
 
 use dry_run::{DryRunPage, SearchAgain};
 use duplicates::{DuplicatesPage, Wish};
 use folders::{FoldersPage, ShowPlan};
+use judge::{JudgePage, Leave};
 use logs::{LogsPage, Resume};
 use rules::RulesPage;
 use setup::SetupPage;
@@ -88,6 +91,8 @@ impl Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Search(Step),
+    /// Judging copies one by one, with the whole window.
+    Judge,
     Rules,
     Logs,
     Settings,
@@ -101,6 +106,9 @@ pub struct MainWindow {
     run: Option<Entity<SearchRun>>,
     duplicates: Option<Entity<DuplicatesPage>>,
     folders: Option<Entity<FoldersPage>>,
+    previews: Option<Entity<Previews>>,
+    /// Only there while it is open.
+    judge: Option<Entity<JudgePage>>,
     dry_run: Entity<DryRunPage>,
     logs: Entity<LogsPage>,
     /// The run that changes files, whatever page is open.
@@ -148,6 +156,8 @@ impl MainWindow {
             run: None,
             duplicates: None,
             folders: None,
+            previews: None,
+            judge: None,
             dry_run,
             logs,
             deletion,
@@ -217,10 +227,11 @@ impl MainWindow {
         self.dry_run.update(cx, |page, cx| page.set_search(run.clone(), cx));
         // The title and the sidebar show it, too.
         cx.observe(&run, |_, _, cx| cx.notify()).detach();
-        let page = cx.new(|cx| DuplicatesPage::new(run.clone(), window, cx));
+        let previews = cx.new(|cx| Previews::new(run.clone(), cx));
+        let page = cx.new(|cx| DuplicatesPage::new(run.clone(), previews.clone(), window, cx));
         cx.subscribe_in(&page, window, |this, _, wish, window, cx| match wish {
             Wish::Cancel => {
-                (this.run, this.duplicates, this.folders) = (None, None, None);
+                (this.run, this.duplicates, this.previews, this.folders) = (None, None, None, None);
                 this.dry_run.update(cx, |page, cx| page.clear_search(cx));
                 this.show(Page::Search(Step::Setup), cx);
             }
@@ -229,22 +240,49 @@ impl MainWindow {
                     this.ask_to_search(search, window, cx);
                 }
             }
-            Wish::Continue => this.show_plan(window, cx),
+            Wish::Continue => this.show_dry_run(window, cx),
+            Wish::Judge(duplicates) => this.open_judge(duplicates.clone(), window, cx),
         })
         .detach();
         let folders = cx.new(|cx| FoldersPage::new(run.clone(), cx));
-        cx.subscribe_in(&folders, window, |this, _, _: &ShowPlan, window, cx| this.show_plan(window, cx)).detach();
-        (self.run, self.duplicates, self.folders) = (Some(run), Some(page), Some(folders));
+        cx.subscribe_in(&folders, window, |this, _, _: &ShowPlan, window, cx| this.show_dry_run(window, cx)).detach();
+        (self.run, self.duplicates) = (Some(run), Some(page));
+        (self.previews, self.folders) = (Some(previews), Some(folders));
         self.show(Page::Search(Step::Duplicates), cx);
     }
 
-    fn show_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_dry_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show(Page::Search(Step::DryRun), cx);
         // Without a dry run, the question comes at once.
         let ask = self.run.as_ref().is_some_and(|run| !run.read(cx).setup().rules.dry_run);
         if ask && self.deletion.read(cx).run().is_none() {
             self.dry_run.update(cx, |page, cx| page.ask(window, cx));
         }
+    }
+
+    /// Judges these duplicates one by one.
+    fn open_judge(&mut self, positions: Vec<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(run), Some(duplicates), Some(previews)) = (&self.run, &self.duplicates, &self.previews) else {
+            return;
+        };
+        if positions.is_empty() || run.read(cx).finished().is_none() {
+            return;
+        }
+        let title = duplicates.read(cx).open_folder_name(cx);
+        let (run, duplicates, previews) = (run.clone(), duplicates.clone(), previews.clone());
+        let page = cx.new(|cx| JudgePage::new(run, previews, duplicates, positions, title, cx));
+        cx.subscribe_in(&page, window, |this, _, leave, window, cx| match leave {
+            Leave::Back => this.show(Page::Search(Step::Duplicates), cx),
+            Leave::DryRun => this.show_dry_run(window, cx),
+            Leave::NextFolder => {
+                if let Some(page) = this.duplicates.clone() {
+                    page.update(cx, |page, cx| page.judge_next(cx));
+                }
+            }
+        })
+        .detach();
+        self.judge = Some(page);
+        self.show(Page::Judge, cx);
     }
 
     /// What the last search is called: the places it goes through.
@@ -269,6 +307,10 @@ impl MainWindow {
         if page == Page::Logs {
             self.logs.update(cx, |logs, cx| logs.reload(cx));
         }
+        if page != Page::Judge {
+            self.judge = None;
+        }
+        theme::darken(page == Page::Judge, cx);
         self.page = page;
         cx.notify();
     }
@@ -397,14 +439,24 @@ impl MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.page {
+            Page::Judge => {
+                self.judge.clone().map(IntoElement::into_any_element).unwrap_or_else(|| div().into_any_element())
+            }
             Page::Search(step) => self.render_search(step, cx),
             Page::Rules => self.rules.clone().into_any_element(),
             Page::Logs => self.logs.clone().into_any_element(),
             Page::Settings => self.render_settings(cx),
         };
+        let sidebar = (self.page != Page::Judge).then(|| self.render_sidebar(window, cx).into_any_element());
         let theme = cx.theme();
         div()
             .key_context(CONTEXT)
+            // Here, so that the keys work whatever has the focus.
+            .on_key_down(cx.listener(|this, event, _, cx| {
+                if let Some(page) = this.judge.clone() {
+                    page.update(cx, |page, cx| page.key_down(event, cx));
+                }
+            }))
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NewSearch, window, cx| this.new_search(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.show(Page::Settings, cx)))
@@ -427,7 +479,7 @@ impl Render for MainWindow {
             .children(title_bar::render(window, cx))
             .child(self.updates.clone())
             .child(
-                div().flex_1().min_h_0().flex().child(self.render_sidebar(window, cx)).child(
+                div().flex_1().min_h_0().flex().children(sidebar).child(
                     div()
                         .id("content")
                         .role(Role::Main)

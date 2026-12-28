@@ -11,6 +11,7 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
 use crate::Error;
+use crate::picture::PictureSize;
 use crate::quick_xor::QuickXor;
 use crate::secrets::MemorySecrets;
 use crate::storage::{Checksum, ChecksumKind, Content, FileEntry, Found, NewFile, Reason, Storage, Unchecked};
@@ -1039,4 +1040,67 @@ async fn a_download_for_a_copy_is_whole_or_an_error() {
     let result = storage.content(&entry, folder.path()).await.map(|content| content.size());
     assert!(matches!(result, Err(Error::NotWhole(_))), "{result:?}");
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0, "nothing stays on this computer");
+}
+
+// Pictures
+
+fn thumbnail(size: &str) -> String {
+    format!("{}/thumbnails/0/{size}/content", item_path("f1"))
+}
+
+fn png(width: u32) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_bytes(crate::picture::samples::png(width, 10, [1, 2, 3]))
+}
+
+#[tokio::test]
+async fn pictures_come_from_onedrive_without_a_download() {
+    let cloud = Cloud::start().await;
+    let (storage, file) = cloud.one_file(b"sand").await;
+    // The picture itself is at an address that needs no token, and on another
+    // server that must not get it.
+    let elsewhere = MockServer::start().await;
+    Mock::given(path("/picture")).respond_with(png(20)).mount(&elsewhere).await;
+    let there = format!("{}/picture", elsewhere.uri()).replace("127.0.0.1", "localhost");
+    cloud.on("GET", &thumbnail("medium"), ResponseTemplate::new(302).insert_header("Location", there)).await;
+    cloud.on("GET", &thumbnail("c1600x1600"), png(1200)).await;
+    let small = storage.picture(&file, PictureSize::Small).await.unwrap();
+    assert_eq!((small.width, small.height), (20, 10));
+    let asked = elsewhere.received_requests().await.unwrap();
+    assert!(asked.iter().all(|request| !request.headers.contains_key("authorization")));
+    assert_eq!(storage.picture(&file, PictureSize::Large).await.unwrap().width, 1200);
+    let content = format!("{}/content", item_path("f1"));
+    assert!(cloud.requests("GET").await.iter().all(|request| request.url.path() != content));
+}
+
+#[tokio::test]
+async fn a_smaller_picture_does_where_onedrive_has_no_other() {
+    let cloud = Cloud::start().await;
+    let (storage, file) = cloud.one_file(b"sand").await;
+    let picture = async || storage.picture(&file, PictureSize::Large).await;
+    let result = picture().await;
+    assert!(matches!(result, Err(Error::NoPicture(_))), "{result:?}");
+    cloud.on("GET", &thumbnail("c1600x1600"), failed(400)).await;
+    cloud.on("GET", &thumbnail("large"), png(800)).await;
+    assert_eq!(picture().await.unwrap().width, 800);
+    // A break in between is waited for, as everywhere.
+    cloud.once("GET", &thumbnail("large"), failed(503)).await;
+    assert_eq!(picture().await.unwrap().width, 800);
+
+    // A file that is another one by now is not shown as the one that was found.
+    let changed = self::file("f1", "a.jpg", b"snow");
+    cloud.once("GET", &item_path("f1"), ok(changed)).await;
+    let result = picture().await;
+    assert!(matches!(result, Err(Error::Changed(_))), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_refused_or_broken_picture_is_no_picture() {
+    let cloud = Cloud::start().await;
+    let (storage, file) = cloud.one_file(b"sand").await;
+    cloud.on("GET", &thumbnail("medium"), ResponseTemplate::new(200).set_body_string("<html>")).await;
+    let result = storage.picture(&file, PictureSize::Small).await;
+    assert!(matches!(result, Err(Error::NoPicture(_))), "{result:?}");
+    cloud.once("GET", &thumbnail("medium"), failed(403)).await;
+    let result = storage.picture(&file, PictureSize::Small).await;
+    assert!(matches!(&result, Err(Error::Refused(why)) if why.contains("Some reason")), "{result:?}");
 }

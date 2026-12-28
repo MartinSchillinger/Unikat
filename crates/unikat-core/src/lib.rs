@@ -9,6 +9,7 @@
 //! * [`names`] compares paths and names across systems.
 //! * [`onedrive`] signs in to OneDrive accounts and reads and deletes their
 //!   files online.
+//! * [`picture`] makes small pictures of files, to look at.
 //! * [`place`] says where a search looks: a folder on this computer or in
 //!   OneDrive, and which of two places is the source and which the target.
 //! * [`rules`] is what the user decided for a search: what counts as a match
@@ -29,6 +30,7 @@ mod http;
 pub mod names;
 pub mod onedrive;
 pub mod paths;
+pub mod picture;
 pub mod place;
 pub mod quick_xor;
 pub mod rule_sets;

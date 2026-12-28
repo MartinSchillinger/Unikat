@@ -11,15 +11,17 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Disableable, Sizable};
-use gpui_kit::{EventEmitter, ListAlignment, ListState, UniformListScrollHandle, list, relative, uniform_list};
+use gpui_kit::{EventEmitter, ListAlignment, ListState, UniformListScrollHandle, list, relative, size, uniform_list};
 use unikat_core::compare::{By, Comparison, Duplicate, FileId, State, Total};
 use unikat_core::names;
+use unikat_core::picture::PictureSize;
 use unikat_core::place::Scope;
 use unikat_core::rules::{DeleteIn, Keep, RuleSet};
 
 use super::*;
 use crate::controls::problem;
 use crate::i18n;
+use crate::previews::{self, Preview, Previews};
 use crate::search_run::Finished;
 use crate::theme::side_colors;
 
@@ -38,6 +40,9 @@ pub enum Wish {
     Again,
     /// Shows what would be done.
     Continue,
+    /// Judges the open folder one by one: these duplicates, by their
+    /// positions.
+    Judge(Vec<usize>),
 }
 
 /// What of the result is shown.
@@ -98,6 +103,7 @@ fn always_asks(scope: &Scope, rules: &RuleSet) -> bool {
 
 pub struct DuplicatesPage {
     run: Entity<SearchRun>,
+    previews: Entity<Previews>,
     show: Show,
     filter: Entity<InputState>,
     /// The [`SearchRun::results`] that `folders` belong to.
@@ -118,7 +124,12 @@ pub struct DuplicatesPage {
 impl EventEmitter<Wish> for DuplicatesPage {}
 
 impl DuplicatesPage {
-    pub fn new(run: Entity<SearchRun>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        run: Entity<SearchRun>,
+        previews: Entity<Previews>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let filter = cx.new(|cx| i18n::input("found-folder-filter", window, cx));
         cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -127,9 +138,11 @@ impl DuplicatesPage {
         })
         .detach();
         cx.observe(&run, |this, _, cx| this.run_changed(cx)).detach();
+        cx.observe(&previews, |_, _, cx| cx.notify()).detach();
         let rows = || ListState::new(0, ListAlignment::Top, px(300.));
         Self {
             run,
+            previews,
             show: Show::All,
             filter,
             results: 0,
@@ -175,16 +188,20 @@ impl DuplicatesPage {
     /// is not among them, the first one opens.
     fn list_folders(&mut self, cx: &mut Context<Self>) {
         let Some(finished) = self.run.read(cx).finished() else { return };
-        let typed = names::key(self.filter.read(cx).value().trim());
-        let fits = |folder: &Folder| {
-            (self.show != Show::Open || folder.open(&finished.comparison) > 0)
-                && (typed.is_empty() || names::key(&folder.path).contains(&typed))
-        };
+        let named = self.named_as_typed(cx);
+        let fits =
+            |folder: &Folder| (self.show != Show::Open || folder.open(&finished.comparison) > 0) && named(folder);
         self.listed = (0..self.folders.len()).filter(|&i| fits(&self.folders[i])).collect();
         if !self.folder.is_some_and(|open| self.listed.contains(&open)) {
             self.open_folder(self.listed.first().copied(), cx);
         }
         cx.notify();
+    }
+
+    /// Whether the name of a folder fits to the filter.
+    fn named_as_typed(&self, cx: &App) -> impl Fn(&Folder) -> bool + use<> {
+        let typed = names::key(self.filter.read(cx).value().trim());
+        move |folder| typed.is_empty() || names::key(&folder.path).contains(&typed)
     }
 
     fn open_folder(&mut self, folder: Option<usize>, cx: &mut Context<Self>) {
@@ -198,6 +215,52 @@ impl DuplicatesPage {
         };
         self.row_list.reset_with_uniform_height(self.rows.len(), ROW_HEIGHT);
         cx.notify();
+    }
+
+    /// What is judged one by one in this folder: what the user did not decide
+    /// yet, or everything if they decided all of it.
+    fn to_judge(&self, comparison: &Comparison) -> Vec<usize> {
+        let duplicates = comparison.duplicates();
+        let by_user = |i: &usize| matches!(duplicates[*i].state(), State::Keep { by: By::User, .. });
+        let decidable = self.rows.iter().copied().filter(|&i| duplicates.get(i).is_some_and(Duplicate::is_decidable));
+        let (decided, left): (Vec<_>, Vec<_>) = decidable.partition(by_user);
+        if left.is_empty() { decided } else { left }
+    }
+
+    /// The next folder after the open one with something to decide, of those
+    /// that fit to the filter.
+    fn next_open_folder(&self, cx: &App) -> Option<usize> {
+        let comparison = &self.run.read(cx).finished()?.comparison;
+        let after = self.folder.map_or(0, |folder| folder + 1);
+        let others = (after..self.folders.len()).chain(0..after.saturating_sub(1));
+        let named = self.named_as_typed(cx);
+        others.into_iter().find(|&i| named(&self.folders[i]) && self.folders[i].open(comparison) > 0)
+    }
+
+    /// The name of the folder that [`Self::judge_next`] opens.
+    pub fn next_to_judge(&self, cx: &App) -> Option<SharedString> {
+        self.next_open_folder(cx).map(|i| folder_name(&self.folders[i].path, cx))
+    }
+
+    /// Opens the next folder with something to decide, and judges it one by
+    /// one.
+    pub fn judge_next(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.next_open_folder(cx) else { return };
+        self.show = Show::Open;
+        self.open_folder(Some(folder), cx);
+        self.list_folders(cx);
+        self.judge(cx);
+    }
+
+    fn judge(&mut self, cx: &mut Context<Self>) {
+        if let Some(finished) = self.run.read(cx).finished() {
+            cx.emit(Wish::Judge(self.to_judge(&finished.comparison)));
+        }
+    }
+
+    /// The name of the folder that is open.
+    pub fn open_folder_name(&self, cx: &App) -> SharedString {
+        self.folder.map(|i| folder_name(&self.folders[i].path, cx)).unwrap_or_default()
     }
 
     fn render_searching(&self, cx: &Context<Self>) -> AnyElement {
@@ -459,7 +522,23 @@ impl DuplicatesPage {
                 .collect(),
             None => vec![head(t(cx, "found-copies"))],
         };
-        let rows = list(self.row_list.clone(), cx.processor(|this, row, _, cx| this.render_row(row, cx)));
+        let rows = list(
+            self.row_list.clone(),
+            cx.processor(|this, row, _, cx| {
+                let preview = this.preview(row, cx);
+                this.render_row(row, preview.as_ref(), cx)
+            }),
+        );
+        let can_judge =
+            !run.is_locked() && run.finished().is_some_and(|finished| !self.to_judge(&finished.comparison).is_empty());
+        let judge = can_judge.then(|| {
+            Button::new("found-judge")
+                .outline()
+                .flex_none()
+                .icon(IconName::Eye)
+                .label(t(cx, "found-judge"))
+                .on_click(cx.listener(|this, _, _, cx| this.judge(cx)))
+        });
         div()
             .flex_1()
             .min_w_0()
@@ -469,18 +548,27 @@ impl DuplicatesPage {
             .gap_3()
             .child(
                 div()
+                    .flex()
+                    .items_start()
+                    .gap_4()
                     .child(
                         div()
-                            .id("found-folder-title")
-                            .role(Role::Heading)
-                            .test_support()
-                            .aria_level(2)
-                            .aria_label(title.clone())
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .child(title),
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .id("found-folder-title")
+                                    .role(Role::Heading)
+                                    .test_support()
+                                    .aria_level(2)
+                                    .aria_label(title.clone())
+                                    .text_lg()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(title),
+                            )
+                            .child(div().text_color(theme.muted_foreground).child(self.rule(cx))),
                     )
-                    .child(div().text_color(theme.muted_foreground).child(self.rule(cx))),
+                    .children(judge),
             )
             .child(
                 div()
@@ -536,8 +624,15 @@ impl DuplicatesPage {
         t(cx, key)
     }
 
+    /// A small picture of a row. All copies look the same.
+    fn preview(&self, row: usize, cx: &mut Context<Self>) -> Option<Preview> {
+        let comparison = &self.run.read(cx).finished()?.comparison;
+        let copy = comparison.duplicates().get(*self.rows.get(row)?)?.copies()[0];
+        self.previews.update(cx, |previews, cx| previews.show(copy, PictureSize::Small, cx))
+    }
+
     /// One content, with all its copies.
-    fn render_row(&self, row: usize, cx: &Context<Self>) -> AnyElement {
+    fn render_row(&self, row: usize, preview: Option<&Preview>, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let run = self.run.read(cx);
         // The list can ask once more for a row of the last result.
@@ -556,10 +651,10 @@ impl DuplicatesPage {
             State::SameFile => (false, Some("found-same-file")),
             State::Unconfirmed => (false, Some("found-unconfirmed")),
         };
-        let decidable = !run.is_locked() && matches!(duplicate.state(), State::Open | State::Keep { .. });
+        let decidable = !run.is_locked() && duplicate.is_decidable();
         let keeps_all =
             matches!(duplicate.state(), State::Keep { copies, .. } if copies.len() == duplicate.copies().len());
-        let (size, note) = (format::size(duplicate.size(), cx), note.map(|key| t(cx, key)));
+        let (bytes, note) = (format::size(duplicate.size(), cx), note.map(|key| t(cx, key)));
 
         let sides: &[Side] = if run.place(Side::Target).is_some() { &Side::BOTH } else { &[Side::Source] };
         let columns = sides.iter().map(|&side| {
@@ -598,8 +693,8 @@ impl DuplicatesPage {
                 })
         });
         let label = match &note {
-            Some(note) => format!("{name}, {size}. {note}"),
-            None => format!("{name}, {size}"),
+            Some(note) => format!("{name}, {bytes}. {note}"),
+            None => format!("{name}, {bytes}"),
         };
         div()
             .id(("found-row", index))
@@ -619,10 +714,18 @@ impl DuplicatesPage {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name.clone()))
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(size))
-                    .children(note.map(|note| div().text_xs().child(note)))
-                    .children(buttons),
+                    .flex()
+                    .gap_3()
+                    .child(previews::thumbnail(preview, &name, size(px(60.), px(44.)), cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name.clone()))
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(bytes))
+                            .children(note.map(|note| div().text_xs().child(note)))
+                            .children(buttons),
+                    ),
             )
             .children(columns)
             .into_any_element()
@@ -892,7 +995,7 @@ pub(super) fn folder_name(path: &str, cx: &App) -> SharedString {
     if path.is_empty() { t(cx, "found-top") } else { path.to_owned().into() }
 }
 
-fn side_name(side: Side, cx: &App) -> SharedString {
+pub(super) fn side_name(side: Side, cx: &App) -> SharedString {
     t(
         cx,
         match side {

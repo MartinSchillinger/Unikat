@@ -24,7 +24,8 @@ pub use content::{Content, Reader, Sums};
 
 use std::path::Path;
 
-use crate::Result;
+use crate::picture::{Picture, PictureSize};
+use crate::{Error, Result};
 
 /// A file as it was when it was found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +183,17 @@ pub trait Storage: Send + Sync {
     /// [`Error::Gone`](crate::Error::Gone) if not. For the copy that stays,
     /// right before the other one goes.
     fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>>;
+
+    /// A picture of the file for the user to look at. Never downloads the file
+    /// itself: what is online makes its pictures there. Fails with
+    /// [`Error::NoPicture`](crate::Error::NoPicture) if there is none.
+    ///
+    /// A [large](PictureSize::Large) one is of the file as it was found, or
+    /// this fails like [`Self::verify`]. A small one can be of a later
+    /// version, since asking for that would take too long in a list.
+    fn picture<'a>(&'a self, file: &'a FileEntry, _size: PictureSize) -> BoxFuture<'a, Result<Picture>> {
+        Box::pin(std::future::ready(Err(Error::NoPicture(file.path.clone()))))
+    }
 
     /// Moves the file to the trash if it is unchanged. Never deletes it for
     /// good: where there is no trash for it, it stays and this fails with

@@ -248,6 +248,8 @@ mod tests {
         ("source", "s"),
         ("common", "3"),
         ("target", "t"),
+        ("number", "1"),
+        ("date", "1.1.2026"),
     ];
 
     #[test]

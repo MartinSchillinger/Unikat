@@ -757,3 +757,101 @@ async fn the_user_can_say_which_folders_belong_together() {
     assert_eq!(pair_paths(&found), [same, paths(Some("Oker"), Some("Events/Sommerfest"))]);
     assert!(!found.assign(Side::Source, "2024/Fest", "gone"));
 }
+
+// Judging one by one
+
+/// Two contents that are on both sides, and one with a third copy.
+async fn to_judge() -> Comparison {
+    let source = [("a", "sand"), ("b", "snow"), ("c", "rain")];
+    let target = [("a", "sand"), ("b", "snow"), ("b (1)", "snow"), ("c", "rain")];
+    two(&source, &target).delete_in(DeleteIn::Source).run().await
+}
+
+fn pair(judging: &Judging, found: &Comparison) -> Vec<String> {
+    judging.pair().map(|pair| show_all(found, &pair)).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn duplicates_are_judged_one_after_the_other() {
+    let mut found = to_judge().await;
+    let mut judging = Judging::new(&found, 0..3);
+    assert_eq!(pair(&judging, &found), ["s:a", "t:a"]);
+    assert!(judging.judge(Choice::Left, &mut found));
+    assert_eq!(deleted(&found), ["t:a", "s:b", "s:c"]);
+    // The chosen one meets the next. Until all were seen, the rule counts.
+    assert_eq!((pair(&judging, &found), judging.to_come()), (vec!["s:b".to_owned(), "t:b".into()], 1));
+    assert!(judging.judge(Choice::Right, &mut found));
+    assert_eq!(pair(&judging, &found), ["t:b", "t:b (1)"]);
+    assert!(judging.has_chosen() && judging.to_come() == 0);
+    assert_eq!(deleted(&found), ["t:a", "s:b", "s:c"]);
+    assert!(judging.judge(Choice::Left, &mut found));
+    assert_eq!(deleted(&found), ["t:a", "s:b", "t:b (1)", "s:c"]);
+    // What is skipped is not left to the rule.
+    assert!(judging.judge(Choice::Skip, &mut found));
+    assert_eq!(deleted(&found), ["t:a", "s:b", "t:b (1)"]);
+    assert_eq!(judging.pair(), None);
+    assert!(!judging.judge(Choice::Left, &mut found), "all are done");
+    let chosen = judging.verdicts().iter().map(|verdict| match verdict {
+        Verdict::One(copy) => show(&found, *copy),
+        other => format!("{other:?}"),
+    });
+    assert_eq!(chosen.collect::<Vec<_>>(), ["s:a", "t:b", "Open"]);
+}
+
+#[tokio::test]
+async fn going_back_makes_everything_as_it_was() {
+    let mut found = to_judge().await;
+    // The user decided about the first one in the list, and left the last one
+    // open.
+    let first = found.duplicates()[0].copies()[0];
+    assert!(found.decide(0, &[first]));
+    found.leave_open(2);
+    let before: Vec<_> = found.duplicates().to_vec();
+    let mut judging = Judging::new(&found, 0..3);
+    assert!(!judging.can_go_back() && !judging.go_back(&mut found));
+    let choices = [Choice::Skip, Choice::Right, Choice::Right, Choice::All];
+    for choice in choices {
+        assert!(judging.judge(choice, &mut found));
+    }
+    assert_eq!(deleted(&found), ["s:b", "t:b"]);
+    assert_eq!(judging.verdicts().last(), Some(&Verdict::All));
+    for _ in choices {
+        assert!(judging.go_back(&mut found));
+    }
+    assert_eq!(found.duplicates(), before);
+    assert_eq!((pair(&judging, &found), judging.can_go_back()), (vec!["s:a".to_owned(), "t:a".into()], false));
+}
+
+/// All copies stay, also those that were not shown yet.
+#[tokio::test]
+async fn keeping_all_deletes_none_of_them() {
+    let mut found = to_judge().await;
+    let mut judging = Judging::new(&found, [1]);
+    assert!(judging.judge(Choice::All, &mut found));
+    assert_eq!(deleted(&found), ["s:a", "s:c"]);
+}
+
+#[tokio::test]
+async fn only_what_can_be_decided_is_judged() {
+    let two = two(&[("a", "sand"), ("b", "snow")], &[("a", "sand"), ("b", "snow")]);
+    two.source.identify("a", "one");
+    two.target.identify("a", "one");
+    let found = two.run().await;
+    let judging = Judging::new(&found, [0, 1, 7]);
+    assert_eq!((judging.duplicates().len(), pair(&judging, &found)), (1, vec!["s:b".to_owned(), "t:b".into()]));
+}
+
+/// Comparing byte by byte changes the positions of the duplicates while the
+/// user judges them.
+#[tokio::test]
+async fn a_verdict_counts_for_its_duplicate_wherever_that_is_by_now() {
+    let mut found = to_judge().await;
+    let mut judging = Judging::new(&found, 0..3);
+    found.duplicates.reverse();
+    assert!(judging.judge(Choice::Left, &mut found));
+    assert_eq!(deleted(&found), ["s:c", "s:b", "t:a"]);
+    // Without the duplicate, nothing else is decided instead.
+    found.duplicates.retain(|duplicate| duplicate.copies().len() == 2);
+    assert!(!judging.judge(Choice::All, &mut found));
+    assert_eq!(judging.verdicts().len(), 1);
+}

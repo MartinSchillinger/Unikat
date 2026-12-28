@@ -42,6 +42,10 @@ pub enum Error {
     #[error("{0} is not handed out as it is stored")]
     NotWhole(String),
 
+    /// The file is no picture, or none that Unikat understands.
+    #[error("there is no picture of {0}")]
+    NoPicture(String),
+
     /// The server cannot be reached or stopped answering.
     #[error("no connection: {0}")]
     Offline(String),

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui_kit::{App, Context, SharedString, Task};
-use unikat_core::compare::{self, By, Comparison, FileId, Kind, State, Total};
+use unikat_core::compare::{self, By, Choice, Comparison, FileId, Judging, Kind, State, Total};
 use unikat_core::onedrive::{self, Account, OneDrive};
 use unikat_core::place::{Place, Scope, Side, SyncedFolder};
 use unikat_core::rules::RuleSet;
@@ -234,6 +234,21 @@ impl SearchRun {
     /// Changes when folders belong together in another way.
     pub fn pairings(&self) -> usize {
         self.results + self.pairings
+    }
+
+    /// Judges the two copies that are shown now.
+    pub fn judge(&mut self, judging: &mut Judging, choice: Choice, cx: &mut Context<Self>) {
+        // It is only refused if there is nothing to judge.
+        if self.decidable().is_some_and(|comparison| judging.judge(choice, comparison)) {
+            cx.notify();
+        }
+    }
+
+    /// Takes back the last of these choices.
+    pub fn unjudge(&mut self, judging: &mut Judging, cx: &mut Context<Self>) {
+        if self.decidable().is_some_and(|comparison| judging.go_back(comparison)) {
+            cx.notify();
+        }
     }
 
     fn decidable(&mut self) -> Option<&mut Comparison> {

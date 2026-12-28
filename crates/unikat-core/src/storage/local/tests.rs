@@ -596,3 +596,33 @@ async fn a_locked_folder_is_an_error_of_its_file() {
     let result = setup.open().await.create(&new_file("locked/a.jpg"), &content(b"new")).await;
     assert!(matches!(&result, Err(Error::Io(error)) if error.kind() == ErrorKind::PermissionDenied), "{result:?}");
 }
+
+fn picture(color: u8) -> Vec<u8> {
+    picture::samples::png(300, 200, [color; 3])
+}
+
+#[tokio::test]
+async fn a_picture_is_of_the_file_that_was_found() {
+    let setup = Setup::new();
+    setup.write("a.png", picture(1));
+    setup.write("film.mov", picture(2));
+    setup.write("b.png", "no picture");
+    let storage = setup.open().await;
+    let files = list(&storage).await.0;
+    let [a, b, film] = &files[..] else { panic!("{files:?}") };
+    let small = storage.picture(a, PictureSize::Small).await.unwrap();
+    assert_eq!((small.width, small.height, small.pixels[0]), (176, 117, 1));
+    assert_eq!(storage.picture(a, PictureSize::Large).await.unwrap().width, 300);
+    for file in [b, film] {
+        let result = storage.picture(file, PictureSize::Small).await;
+        assert!(matches!(result, Err(Error::NoPicture(_))), "{result:?}");
+    }
+    storage.verify(a).await.expect("looking changes nothing");
+
+    setup.write("a.png", picture::samples::png(30, 20, [9; 3]));
+    let result = storage.picture(a, PictureSize::Large).await;
+    assert!(matches!(result, Err(Error::Changed(_))), "{result:?}");
+    fs::remove_file(setup.path("a.png")).unwrap();
+    let result = storage.picture(a, PictureSize::Large).await;
+    assert!(matches!(result, Err(Error::Gone(_))), "{result:?}");
+}
