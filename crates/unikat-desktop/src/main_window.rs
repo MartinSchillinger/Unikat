@@ -2,7 +2,10 @@
 //! steps, the rule sets or the settings.
 
 mod accounts;
+mod dry_run;
 mod duplicates;
+mod file_list;
+mod logs;
 mod rules;
 mod settings;
 mod setup;
@@ -10,21 +13,26 @@ mod sidebar;
 pub mod updates;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, WindowExt};
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, FontWeight, IntoElement, ParentElement, Pixels, Render,
     Role, SharedString, Size, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
 };
-use unikat_core::place::Side;
+use unikat_core::place::{Scope, Side};
+use unikat_core::run::log::Logged;
+use unikat_core::run::place_of;
 
 use crate::a11y::Pressable;
 use crate::accounts::Accounts;
-use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings};
+use crate::commands::{CONTEXT, CloseWindow, NewSearch, OpenSettings, Quit};
+use crate::deletion::{Deletion, Ended};
 use crate::i18n::{t, t_args};
 use crate::search_run::SearchRun;
-use crate::{controls, format, rule_library, theme, title_bar};
+use crate::{controls, format, rule_library, search_run, theme, title_bar, toast};
 
+use dry_run::{DryRunPage, SearchAgain};
 use duplicates::{DuplicatesPage, Wish};
+use logs::{LogsPage, Resume};
 use rules::RulesPage;
 use setup::SetupPage;
 pub use setup::{Search, Start};
@@ -78,6 +86,7 @@ impl Step {
 pub enum Page {
     Search(Step),
     Rules,
+    Logs,
     Settings,
 }
 
@@ -88,6 +97,10 @@ pub struct MainWindow {
     /// The search the user started last, and the page with its result.
     run: Option<Entity<SearchRun>>,
     duplicates: Option<Entity<DuplicatesPage>>,
+    dry_run: Entity<DryRunPage>,
+    logs: Entity<LogsPage>,
+    /// The run that deletes files, whatever page is open.
+    deletion: Entity<Deletion>,
     focus: FocusHandle,
     updates: gpui_kit::Entity<updates::Updates>,
     _updates: Subscription,
@@ -97,7 +110,8 @@ pub struct MainWindow {
 
 impl MainWindow {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let updates = cx.new(updates::Updates::new);
+        let deletion = cx.new(|_| Deletion::default());
+        let updates = cx.new(|cx| updates::Updates::new(deletion.clone(), cx));
         let focus = cx.focus_handle();
         // The shortcuts work from the start, before anything is clicked.
         window.focus(&focus, cx);
@@ -107,12 +121,31 @@ impl MainWindow {
         })
         .detach();
         let rules = cx.new(|cx| RulesPage::new(window, cx));
+        let dry_run = cx.new(|cx| DryRunPage::new(deletion.clone(), window, cx));
+        cx.subscribe_in(&dry_run, window, |this, _, _: &SearchAgain, window, cx| this.new_search(window, cx)).detach();
+        let logs = cx.new(|cx| LogsPage::new(deletion.clone(), cx));
+        cx.subscribe(&logs, |this, _, Resume(log), cx| this.resume(log, cx)).detach();
+        // A button that was pressed can go with its page. The shortcuts have to
+        // work without it.
+        cx.on_focus_lost(window, |this, window, cx| {
+            if !window.has_active_dialog(cx) {
+                window.focus(&this.focus, cx);
+            }
+        })
+        .detach();
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |this, cx| this.may_close(window, cx)).unwrap_or(true)
+        });
         Self {
             page: Page::Search(Step::Setup),
             setup,
             rules,
             run: None,
             duplicates: None,
+            dry_run,
+            logs,
+            deletion,
             focus,
             // The settings show them too.
             _updates: cx.observe(&updates, |_, _, cx| cx.notify()),
@@ -139,6 +172,9 @@ impl MainWindow {
     /// Starts a search. Asks first if that would lose what the user decided
     /// about the last one.
     fn ask_to_search(&mut self, search: Search, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_search(cx) {
+            return;
+        }
         if !self.run.as_ref().is_some_and(|run| run.read(cx).has_decisions()) {
             return self.start_search(search, window, cx);
         }
@@ -149,16 +185,38 @@ impl MainWindow {
         });
     }
 
+    /// While files are deleted, what a search finds would not be true any more.
+    /// Tells the user so.
+    fn refuse_search(&self, cx: &mut Context<Self>) -> bool {
+        let busy = self.deletion.read(cx).is_busy();
+        if busy {
+            toast::error(t(cx, "run-busy"), cx);
+        }
+        busy
+    }
+
     /// Every search starts here. It takes the place of the last one, which
     /// ends if it still runs.
     fn start_search(&mut self, search: Search, window: &mut Window, cx: &mut Context<Self>) {
+        // It may have begun while the user was asked.
+        if self.refuse_search(cx) {
+            return;
+        }
         let run = cx.new(|cx| SearchRun::start(search, cx));
+        self.open_search(run, window, cx);
+    }
+
+    /// Shows a search instead of the last one. No files may be being deleted.
+    pub fn open_search(&mut self, run: Entity<SearchRun>, window: &mut Window, cx: &mut Context<Self>) {
+        self.deletion.update(cx, |deletion, cx| deletion.clear(cx));
+        self.dry_run.update(cx, |page, cx| page.set_search(run.clone(), cx));
         // The title and the sidebar show it, too.
         cx.observe(&run, |_, _, cx| cx.notify()).detach();
         let page = cx.new(|cx| DuplicatesPage::new(run.clone(), window, cx));
         cx.subscribe_in(&page, window, |this, _, wish, window, cx| match wish {
             Wish::Cancel => {
                 (this.run, this.duplicates) = (None, None);
+                this.dry_run.update(cx, |page, cx| page.clear_search(cx));
                 this.show(Page::Search(Step::Setup), cx);
             }
             Wish::Again => {
@@ -166,7 +224,14 @@ impl MainWindow {
                     this.ask_to_search(search, window, cx);
                 }
             }
-            Wish::Continue => this.show(Page::Search(Step::DryRun), cx),
+            Wish::Continue => {
+                this.show(Page::Search(Step::DryRun), cx);
+                // Without a dry run, the question comes at once.
+                let ask = this.run.as_ref().is_some_and(|run| !run.read(cx).setup().rules.dry_run);
+                if ask && this.deletion.read(cx).run().is_none() {
+                    this.dry_run.update(cx, |page, cx| page.ask(window, cx));
+                }
+            }
         })
         .detach();
         (self.run, self.duplicates) = (Some(run), Some(page));
@@ -175,8 +240,11 @@ impl MainWindow {
 
     /// What the last search is called: the places it goes through.
     fn search_title(&self, cx: &App) -> Option<SharedString> {
-        let run = self.run.as_ref()?.read(cx);
-        let name = |side| run.place(side).map(|place| format::short_place(place, cx));
+        self.scope_title(&self.run.as_ref()?.read(cx).setup().scope, cx)
+    }
+
+    fn scope_title(&self, scope: &Scope, cx: &App) -> Option<SharedString> {
+        let name = |side| place_of(scope, side).map(|place| format::short_place(place, cx));
         let source = name(Side::Source)?;
         Some(match name(Side::Target) {
             Some(target) => t_args(cx, "search-title", &[("source", &source), ("target", &target)]),
@@ -189,14 +257,50 @@ impl MainWindow {
             // Another Unikat may have changed them.
             rule_library::reload(cx);
         }
+        if page == Page::Logs {
+            self.logs.update(cx, |logs, cx| logs.reload(cx));
+        }
         self.page = page;
         cx.notify();
+    }
+
+    /// The run that deletes files.
+    pub fn deletion(&self) -> &Entity<Deletion> {
+        &self.deletion
+    }
+
+    /// Whether the window can close now. If files are deleted, the user is
+    /// asked, and it closes once the run has ended properly.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.deletion.read(cx).is_busy() {
+            return true;
+        }
+        let this = cx.entity();
+        let (title, text) = (t(cx, "run-quit-title"), t(cx, "run-quit-text"));
+        controls::confirm(title, text, t(cx, "run-quit-agree"), window, cx, move |window, cx| {
+            this.update(cx, |this, cx| {
+                if !this.deletion.read(cx).is_busy() {
+                    window.remove_window(); // it ended while the question was open
+                    return;
+                }
+                cx.subscribe_in(&this.deletion, window, |_, _, _: &Ended, window, _| window.remove_window()).detach();
+                this.deletion.update(cx, |deletion, cx| deletion.stop(cx));
+            });
+        });
+        false
     }
 
     /// Starts over with setting up a search.
     fn new_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show(Page::Search(Step::Setup), cx);
         self.setup.update(cx, |setup, cx| setup.reset(window, cx));
+    }
+
+    /// Goes on with the run of a log, and shows it.
+    fn resume(&mut self, log: &Logged, cx: &mut Context<Self>) {
+        let prepare = search_run::reopen(log, cx);
+        self.deletion.update(cx, |deletion, cx| deletion.resume(prepare, cx));
+        self.show(Page::Search(Step::DryRun), cx);
     }
 
     fn render_search(&self, step: Step, cx: &mut Context<Self>) -> AnyElement {
@@ -229,6 +333,8 @@ impl MainWindow {
         });
         let title = match step {
             Step::Setup => None,
+            // It can be a run of an earlier search.
+            Step::DryRun if let Some(run) = self.deletion.read(cx).run() => self.scope_title(&run.head().scope, cx),
             _ => self.search_title(cx),
         };
         let title = title.unwrap_or_else(|| t(cx, "search-new"));
@@ -274,6 +380,7 @@ impl MainWindow {
                         empty(step.icon(), t(cx, step.id()), t(cx, step.purpose()), note, cx).into_any_element()
                     }
                 },
+                Step::DryRun => self.dry_run.clone().into_any_element(),
                 _ => coming(step.icon(), t(cx, step.id()), t(cx, step.purpose()), cx).into_any_element(),
             })
             .into_any_element()
@@ -285,6 +392,7 @@ impl Render for MainWindow {
         let content = match self.page {
             Page::Search(step) => self.render_search(step, cx),
             Page::Rules => self.rules.clone().into_any_element(),
+            Page::Logs => self.logs.clone().into_any_element(),
             Page::Settings => self.render_settings(cx),
         };
         let theme = cx.theme();
@@ -293,7 +401,16 @@ impl Render for MainWindow {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NewSearch, window, cx| this.new_search(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.show(Page::Settings, cx)))
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                if this.may_close(window, cx) {
+                    window.remove_window();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                if this.may_close(window, cx) {
+                    cx.quit();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()

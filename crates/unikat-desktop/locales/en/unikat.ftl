@@ -266,3 +266,147 @@ update-checking = Looking for updates …
 update-none = Unikat is up to date.
 update-check-failed = Looking for updates did not work: { $details }
 update-off = This build of Unikat does not look for updates.
+
+plan-banner = This is a dry run. No file has been changed yet. This is what would happen:
+plan-trash = to the trash
+plan-forever = delete for good
+plan-untouched = left alone
+plan-open = { $count } still to decide
+plan-filters = Show
+plan-show-all = All { $count }
+plan-show-deleted = Delete { $count }
+plan-show-untouched = Left alone { $count }
+plan-nothing = There is nothing to do: the search found no duplicates.
+plan-list = Files
+plan-column-what = Action
+plan-column-file = File
+plan-column-place = Place
+plan-column-stays = What stays
+plan-column-why = Reason
+plan-column-bytes = Size in bytes
+plan-more-copies = { $count ->
+    [one] and one more
+   *[other] and { $count } more
+}
+plan-what-trash = Trash
+plan-what-forever = Delete for good
+plan-what-untouched = Left alone
+plan-stays-unchanged = unchanged
+plan-stays-all = all { $count } copies
+plan-why-open = Still to decide
+plan-why-same-file = The same file, not a copy
+plan-why-unconfirmed = Not compared byte by byte yet
+plan-by-rule = Rule
+plan-by-user = Your decision
+plan-save = Save list …
+plan-file-name = Unikat dry run
+plan-run = Run …
+
+run-trash-title = { $count ->
+    [one] Move one file to the trash?
+   *[other] Move { $count } files to the trash?
+}
+run-trash-agree = Move to trash
+run-trash-text = { $count ->
+    [one] “{ $name }”: one file ({ $size }) goes to the trash.
+   *[other] “{ $name }”: { $count } files ({ $size }) go to the trash.
+}
+run-trash-local = You can take them back from the trash of this computer.
+run-trash-personal = You can take them back for 30 days in the browser, from the recycle bin of OneDrive.
+run-trash-business = You can take them back for 93 days in the browser, from the recycle bin of OneDrive, unless your administrator chose otherwise.
+run-forever-title = There is no trash here
+run-forever-text = { $count ->
+    [one] “{ $name }”: Unikat can only delete for good here. One file ({ $size }) would be gone at once and could not be taken back.
+   *[other] “{ $name }”: Unikat can only delete for good here. { $count } files ({ $size }) would be gone at once and could not be taken back.
+}
+run-refused-title = The trash does not take everything
+run-refused-text = { $count ->
+    [one] “{ $name }”: The trash did not take one file ({ $size }), because it is too large or there is no trash there. The file is still there. If you delete it for good, it is gone at once and cannot be brought back.
+   *[other] “{ $name }”: The trash did not take { $count } files ({ $size }), because they are too large or there is no trash there. The files are still there. If you delete them for good, they are gone at once and cannot be brought back.
+}
+run-forever-copies = An identical copy of each of these files stays.
+run-forever-agree = { $count ->
+    [one] Delete one file for good
+   *[other] Delete { $count } files for good
+}
+run-forever-ask = { $count ->
+    [one] Delete one file for good …
+   *[other] Delete { $count } files for good …
+}
+run-shared-text = { $count ->
+    [one] One file belongs to others who shared it with you. It disappears for them, too.
+   *[other] { $count } files belong to others who shared them with you. They disappear for them, too.
+}
+run-checks = Before each file is deleted, Unikat checks again that the file and a copy that stays are there and unchanged.
+run-preparing = Unikat is getting ready to delete …
+run-working = Unikat is deleting
+run-stopping = Unikat is stopping
+run-progress = { $done } of { $total } files
+run-left-so-far = { $count ->
+    [one] One file was not deleted. You will see why at the end.
+   *[other] { $count } files were not deleted. You will see why at the end.
+}
+run-keep-open = Keep Unikat open until then. Everything that happens is in the log.
+run-stop = Stop
+run-go-on = { $count ->
+    [one] Go on with one file
+   *[other] Go on with { $count } files
+}
+run-back = Back to the dry run
+run-not-started = Nothing was deleted
+run-synced = The two places are synchronized with each other by now. What is deleted in one disappears from the other, too. So Unikat deletes nothing here.
+run-log-failed = The log cannot be written or read. Without a log, Unikat deletes nothing. ({ $details })
+run-place-failed = A place cannot be reached. Is the drive connected? ({ $details })
+run-busy = Unikat is still deleting files. After that you can search again.
+run-update-waits = The update waits until Unikat has finished deleting.
+run-update-first = Unikat is installing an update and restarts after that. Delete the files then.
+run-quit-title = Unikat is deleting
+run-quit-text = Unikat finishes the files it is working on and then quits. You can go on with the rest later under “Logs”.
+run-quit-agree = Stop and quit
+
+logs-title = Logs
+logs-purpose = For every run, this says what was deleted, what was not, and why.
+logs-none = No log yet. There will be one as soon as Unikat deletes files.
+logs-interrupted = Unikat was interrupted while deleting. Under “Logs” you can see what was done and go on with the rest.
+log-reading = Reading …
+log-back = All logs
+log-unreadable = “{ $file }” cannot be read: { $details }
+log-interrupted = interrupted
+log-count-deleted = { $count } deleted
+log-count-left = { $count } not deleted
+log-count-open = { $count } open
+log-result-done = Done
+log-result-but = { $count ->
+    [one] Done, except for one file
+   *[other] Done, except for { $count } files
+}
+log-result-open = { $count ->
+    [one] Stopped, one file is still open
+   *[other] Stopped, { $count } files are still open
+}
+log-result-interrupted = Interrupted
+log-times = { $name }, { $started } to { $ended }
+log-started = { $name }, started { $started }
+log-ended-early = The run ended early: { $details }
+log-trashed-total = in the trash
+log-deleted-total = deleted for good
+log-left-total = not deleted
+log-open-total = still open
+log-show-left = Not deleted { $count }
+log-column-what = Result
+log-open = Open
+log-unclear = Unclear
+log-unclear-why = Unikat was interrupted here. It checks the file when you go on.
+log-trashed = In the trash
+log-deleted = Deleted for good
+log-presumed-why = Most likely deleted right before the interruption
+log-left = Not deleted
+log-why-changed = Changed since the search
+log-why-gone = Was gone already
+log-why-no-copy = No unchanged copy is left
+log-why-same-file = The same file as the copy
+log-why-no-trash = The trash does not take it
+log-why-failed = Error: { $details }
+log-save = Save log …
+log-file-name = Unikat log
+log-save-failed = The file could not be saved: { $details }

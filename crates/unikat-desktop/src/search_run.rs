@@ -6,11 +6,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui_kit::{Context, SharedString, Task};
+use gpui_kit::{App, Context, SharedString, Task};
 use unikat_core::compare::{self, By, Comparison, FileId, State, Total};
 use unikat_core::onedrive::{self, Account, OneDrive};
 use unikat_core::place::{Place, Scope, Side, SyncedFolder};
 use unikat_core::rules::RuleSet;
+use unikat_core::run::Run;
+use unikat_core::run::log::Logged;
 use unikat_core::storage::Storage;
 use unikat_core::storage::local::LocalStorage;
 use unikat_core::{Error, Result};
@@ -109,6 +111,18 @@ impl SearchRun {
             progress: Progress::default(),
             work: Some(work),
             results: 0,
+            locked: false,
+        }
+    }
+
+    /// A search that is over already, with its result.
+    pub fn over(setup: Search, finished: Finished) -> Self {
+        Self {
+            setup,
+            phase: Phase::Finished(Box::new(finished)),
+            progress: Progress::default(),
+            work: None,
+            results: 1,
             locked: false,
         }
     }
@@ -318,6 +332,17 @@ async fn search(
     })
     .await
     .map_err(Failure::Open)
+}
+
+/// Opens the places of a run that ended early, to go on with it. It asks what
+/// is synchronized again, because that can have changed.
+pub fn reopen(log: &Logged, cx: &App) -> impl Future<Output = Result<Run>> + Send + use<> {
+    let (path, head) = (log.path.clone(), log.head.clone());
+    let (onedrive, accounts) = (accounts::onedrive(cx), accounts::list(cx));
+    async move {
+        let synced = synced(&head.scope, accounts).await?;
+        in_time(Run::resume(path, &synced, |place| open(place, &head.rules, onedrive.clone()))).await
+    }
 }
 
 /// The folders that are synchronized with OneDrive, where that matters:

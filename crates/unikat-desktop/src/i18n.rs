@@ -241,6 +241,8 @@ mod tests {
         ("version", "1.2.3"),
         ("folder", "Bilder"),
         ("size", "5"),
+        ("started", "1"),
+        ("ended", "2"),
         ("done", "3 GB"),
         ("total", "4 GB"),
         ("source", "s"),

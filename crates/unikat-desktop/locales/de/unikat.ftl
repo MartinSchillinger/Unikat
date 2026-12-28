@@ -266,3 +266,147 @@ update-checking = Suche nach Updates …
 update-none = Unikat ist auf dem neuesten Stand.
 update-check-failed = Die Suche nach Updates hat nicht geklappt: { $details }
 update-off = Diese Ausgabe von Unikat sucht nicht nach Updates.
+
+plan-banner = Das ist ein Probelauf. Noch wurde keine Datei verändert. So würde es ablaufen:
+plan-trash = in den Papierkorb
+plan-forever = endgültig löschen
+plan-untouched = nicht angefasst
+plan-open = { $count } noch zu entscheiden
+plan-filters = Anzeigen
+plan-show-all = Alles { $count }
+plan-show-deleted = Löschen { $count }
+plan-show-untouched = Nicht angefasst { $count }
+plan-nothing = Es gibt nichts zu tun: Die Suche hat keine Duplikate gefunden.
+plan-list = Dateien
+plan-column-what = Aktion
+plan-column-file = Datei
+plan-column-place = Ort
+plan-column-stays = Es bleibt
+plan-column-why = Grund
+plan-column-bytes = Größe in Byte
+plan-more-copies = { $count ->
+    [one] und eine weitere
+   *[other] und { $count } weitere
+}
+plan-what-trash = Papierkorb
+plan-what-forever = Endgültig löschen
+plan-what-untouched = Nicht angefasst
+plan-stays-unchanged = unverändert
+plan-stays-all = alle { $count } Kopien
+plan-why-open = Noch zu entscheiden
+plan-why-same-file = Ist dieselbe Datei, keine Kopie
+plan-why-unconfirmed = Noch nicht Byte für Byte verglichen
+plan-by-rule = Regel
+plan-by-user = Deine Entscheidung
+plan-save = Liste speichern …
+plan-file-name = Unikat Probelauf
+plan-run = Ausführen …
+
+run-trash-title = { $count ->
+    [one] Eine Datei in den Papierkorb legen?
+   *[other] { $count } Dateien in den Papierkorb legen?
+}
+run-trash-agree = In den Papierkorb legen
+run-trash-text = { $count ->
+    [one] „{ $name }“: Eine Datei ({ $size }) kommt in den Papierkorb.
+   *[other] „{ $name }“: { $count } Dateien ({ $size }) kommen in den Papierkorb.
+}
+run-trash-local = Zurückholen kannst du sie über den Papierkorb dieses Rechners.
+run-trash-personal = Zurückholen kannst du sie 30 Tage lang im Browser, im Papierkorb von OneDrive.
+run-trash-business = Zurückholen kannst du sie 93 Tage lang im Browser, im Papierkorb von OneDrive, wenn euer Administrator nichts anderes eingestellt hat.
+run-forever-title = Hier gibt es keinen Papierkorb
+run-forever-text = { $count ->
+    [one] „{ $name }“: Hier kann Unikat nur endgültig löschen. Eine Datei ({ $size }) wäre sofort weg und ließe sich nicht zurückholen.
+   *[other] „{ $name }“: Hier kann Unikat nur endgültig löschen. { $count } Dateien ({ $size }) wären sofort weg und ließen sich nicht zurückholen.
+}
+run-refused-title = Der Papierkorb nimmt nicht alles
+run-refused-text = { $count ->
+    [one] „{ $name }“: Eine Datei ({ $size }) hat der Papierkorb nicht angenommen, weil sie zu groß ist oder es dort keinen gibt. Sie liegt noch da. Löschst du sie endgültig, ist sie sofort weg und lässt sich nicht zurückholen.
+   *[other] „{ $name }“: { $count } Dateien ({ $size }) hat der Papierkorb nicht angenommen, weil sie zu groß sind oder es dort keinen gibt. Sie liegen noch da. Löschst du sie endgültig, sind sie sofort weg und lassen sich nicht zurückholen.
+}
+run-forever-copies = Von jeder dieser Dateien bleibt eine identische Kopie.
+run-forever-agree = { $count ->
+    [one] Eine Datei endgültig löschen
+   *[other] { $count } Dateien endgültig löschen
+}
+run-forever-ask = { $count ->
+    [one] Eine Datei endgültig löschen …
+   *[other] { $count } Dateien endgültig löschen …
+}
+run-shared-text = { $count ->
+    [one] Eine Datei gehört anderen, die sie mit dir geteilt haben. Sie verschwindet auch für die anderen.
+   *[other] { $count } Dateien gehören anderen, die sie mit dir geteilt haben. Sie verschwinden auch für die anderen.
+}
+run-checks = Vor jedem Löschen prüft Unikat noch einmal, ob die Datei und eine Kopie, die bleibt, da und unverändert sind.
+run-preparing = Unikat bereitet das Löschen vor …
+run-working = Unikat löscht
+run-stopping = Unikat hält an
+run-progress = { $done } von { $total } Dateien
+run-left-so-far = { $count ->
+    [one] Eine Datei wurde nicht gelöscht. Den Grund siehst du am Ende.
+   *[other] { $count } Dateien wurden nicht gelöscht. Die Gründe siehst du am Ende.
+}
+run-keep-open = Lass Unikat so lange geöffnet. Alles, was geschieht, steht im Protokoll.
+run-stop = Anhalten
+run-go-on = { $count ->
+    [one] Mit einer Datei fortsetzen
+   *[other] Mit { $count } Dateien fortsetzen
+}
+run-back = Zurück zum Probelauf
+run-not-started = Es wurde nichts gelöscht
+run-synced = Die beiden Orte werden inzwischen miteinander synchronisiert. Was an einem gelöscht wird, verschwindet auch am anderen. Deshalb löscht Unikat hier nichts.
+run-log-failed = Das Protokoll lässt sich nicht schreiben oder lesen. Ohne Protokoll löscht Unikat nichts. ({ $details })
+run-place-failed = Ein Ort ist nicht erreichbar. Ist das Laufwerk verbunden? ({ $details })
+run-busy = Unikat löscht gerade noch Dateien. Danach kannst du neu suchen.
+run-update-waits = Das Update wartet, bis Unikat mit dem Löschen fertig ist.
+run-update-first = Unikat installiert gerade ein Update und startet danach neu. Lösche die Dateien erst dann.
+run-quit-title = Unikat löscht gerade
+run-quit-text = Unikat bringt die Dateien zu Ende, an denen es gerade arbeitet, und beendet sich dann. Den Rest kannst du später unter „Protokolle“ fortsetzen.
+run-quit-agree = Anhalten und beenden
+
+logs-title = Protokolle
+logs-purpose = Hier steht zu jedem Lauf, was gelöscht wurde, was nicht und warum.
+logs-none = Noch kein Protokoll. Es entsteht, sobald Unikat Dateien löscht.
+logs-interrupted = Unikat wurde beim Löschen unterbrochen. Unter „Protokolle“ siehst du, was erledigt ist, und kannst den Rest fortsetzen.
+log-reading = Wird gelesen …
+log-back = Alle Protokolle
+log-unreadable = „{ $file }“ lässt sich nicht lesen: { $details }
+log-interrupted = unterbrochen
+log-count-deleted = { $count } gelöscht
+log-count-left = { $count } nicht gelöscht
+log-count-open = { $count } offen
+log-result-done = Erledigt
+log-result-but = { $count ->
+    [one] Erledigt, bis auf eine Datei
+   *[other] Erledigt, bis auf { $count } Dateien
+}
+log-result-open = { $count ->
+    [one] Angehalten, eine Datei ist noch offen
+   *[other] Angehalten, { $count } Dateien sind noch offen
+}
+log-result-interrupted = Unterbrochen
+log-times = { $name }, { $started } bis { $ended }
+log-started = { $name }, begonnen { $started }
+log-ended-early = Der Lauf endete vorzeitig: { $details }
+log-trashed-total = im Papierkorb
+log-deleted-total = endgültig gelöscht
+log-left-total = nicht gelöscht
+log-open-total = noch offen
+log-show-left = Nicht gelöscht { $count }
+log-column-what = Ergebnis
+log-open = Offen
+log-unclear = Unklar
+log-unclear-why = Hier wurde Unikat unterbrochen. Beim Fortsetzen prüft es die Datei.
+log-trashed = Im Papierkorb
+log-deleted = Endgültig gelöscht
+log-presumed-why = Vermutlich kurz vor der Unterbrechung gelöscht
+log-left = Nicht gelöscht
+log-why-changed = Seit der Suche geändert
+log-why-gone = War schon nicht mehr da
+log-why-no-copy = Keine unveränderte Kopie mehr da
+log-why-same-file = Ist dieselbe Datei wie die Kopie
+log-why-no-trash = Der Papierkorb nimmt sie nicht
+log-why-failed = Fehler: { $details }
+log-save = Protokoll speichern …
+log-file-name = Unikat Protokoll
+log-save-failed = Die Datei ließ sich nicht speichern: { $details }

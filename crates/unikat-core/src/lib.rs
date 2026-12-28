@@ -14,6 +14,7 @@
 //! * [`rules`] is what the user decided for a search: what counts as a match
 //!   and what happens to it.
 //! * [`rule_sets`] keeps the rule sets the user saved.
+//! * [`run`] deletes what was decided, and keeps a log of it.
 //! * [`storage`] is the interface to the files of a place. Everything above
 //!   it works the same for this computer and for OneDrive.
 //! * [`quick_xor`] computes the checksum OneDrive has for its files.
@@ -32,6 +33,7 @@ pub mod place;
 pub mod quick_xor;
 pub mod rule_sets;
 pub mod rules;
+pub mod run;
 pub mod secrets;
 pub mod storage;
 

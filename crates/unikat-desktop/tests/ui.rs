@@ -23,6 +23,8 @@ use unikat_desktop::theme::{Appearance, appearance};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "ui/dry_run.rs"]
+mod dry_run;
 #[path = "ui/duplicates.rs"]
 mod duplicates;
 #[path = "ui/rules.rs"]
@@ -146,6 +148,7 @@ fn every_page_opens_with_a_click(cx: &mut TestAppContext) {
         ("step-folders", Page::Search(Step::Folders)),
         ("step-dry-run", Page::Search(Step::DryRun)),
         ("step-setup", Page::Search(Step::Setup)),
+        ("nav-logs", Page::Logs),
         ("nav-rules", Page::Rules),
         ("nav-settings", Page::Settings),
         ("new-search", Page::Search(Step::Setup)),
@@ -222,7 +225,7 @@ fn every_page_is_accessible(cx: &mut TestAppContext) {
     window.click(cx, "nav-rules");
     window.click(cx, "rules-new"); // the form stays open
     window.click(cx, "new-search");
-    for page in ["step-setup", "step-duplicates", "nav-rules", "nav-settings"] {
+    for page in ["step-setup", "step-duplicates", "step-dry-run", "nav-logs", "nav-rules", "nav-settings"] {
         window.click(cx, page);
         window.assert_accessible(cx, page);
     }

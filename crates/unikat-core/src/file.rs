@@ -1,5 +1,6 @@
-//! Writing Unikat's own files. Never for files of the user, which only a
-//! [`Storage`](crate::storage::Storage) may change.
+//! Writing Unikat's own files, and lists that the user saves. Never for the
+//! files that Unikat finds, which only a [`Storage`](crate::storage::Storage)
+//! may change.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

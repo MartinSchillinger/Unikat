@@ -4,12 +4,14 @@ use std::iter::Sum;
 use std::ops::AddAssign;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use super::{By, Comparison, Located, State};
 use crate::place::Side;
 use crate::storage::Unchecked;
 
 /// A number of files and how large they are together, in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Total {
     pub files: usize,
     pub bytes: u64,
@@ -48,10 +50,10 @@ impl Sum for Total {
 /// A file that is to go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deletion {
-    file: Located,
+    pub(crate) file: Located,
     /// Shared, since there can be thousands of copies of one content.
-    stays: Arc<[Located]>,
-    by: By,
+    pub(crate) stays: Arc<[Located]>,
+    pub(crate) by: By,
 }
 
 impl Deletion {

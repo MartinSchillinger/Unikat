@@ -92,6 +92,7 @@ impl MainWindow {
             .child(computer)
             .children(add)
             .child(div().flex_1())
+            .child(self.render_entry("nav-logs", IconName::ScrollText, "logs-title", Page::Logs, cx))
             .child(self.render_entry("nav-rules", IconName::SlidersHorizontal, "rules-title", Page::Rules, cx))
             .child(self.render_entry("nav-settings", IconName::Settings, "settings-title", Page::Settings, cx))
     }

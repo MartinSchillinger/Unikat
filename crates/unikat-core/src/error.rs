@@ -49,6 +49,16 @@ pub enum Error {
     #[error("the keychain failed: {0}")]
     Secrets(String),
 
+    /// The log of a run cannot be written or read. Without it, nothing is
+    /// deleted.
+    #[error("the log failed: {0}")]
+    Log(String),
+
+    /// One place is synchronized with the other by now, so nothing in them can
+    /// be deleted.
+    #[error("the places are synchronized with each other")]
+    Synced,
+
     /// Something in Unikat itself went wrong.
     #[error("internal error: {0}")]
     Internal(String),

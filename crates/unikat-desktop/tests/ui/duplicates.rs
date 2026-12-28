@@ -9,7 +9,7 @@ use wiremock::matchers::path_regex;
 use super::*;
 
 /// Writes files below the folder of the test, each as its path and content.
-fn write(window: &TestWindow, files: &[(&str, &str)]) {
+pub(super) fn write(window: &TestWindow, files: &[(&str, &str)]) {
     for (path, content) in files {
         let path = window.dir.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -18,7 +18,7 @@ fn write(window: &TestWindow, files: &[(&str, &str)]) {
 }
 
 /// Sets up a comparison of the folders `Handy` and `Archiv`.
-fn set_up(window: &TestWindow, cx: &mut TestAppContext) {
+pub(super) fn set_up(window: &TestWindow, cx: &mut TestAppContext) {
     for (id, folder) in [("source-folder", "Handy"), ("target-folder", "Archiv")] {
         window.type_into(cx, id, window.dir.path().join(folder).to_str().unwrap());
     }
@@ -42,17 +42,17 @@ fn deleted(window: &TestWindow, cx: &mut TestAppContext) -> Vec<String> {
     })
 }
 
-fn click(window: &TestWindow, cx: &mut TestAppContext, id: &str) {
+pub(super) fn click(window: &TestWindow, cx: &mut TestAppContext, id: &str) {
     window.click(cx, gpui_kit::SharedString::from(id.to_owned()));
 }
 
-fn label(window: &TestWindow, cx: &mut TestAppContext, id: &str) -> String {
+pub(super) fn label(window: &TestWindow, cx: &mut TestAppContext, id: &str) -> String {
     window.label(cx, gpui_kit::SharedString::from(id.to_owned()))
 }
 
 /// `Handy` and `Archiv` have two contents in common. A third one is twice in
 /// `Handy`.
-fn found(cx: &mut TestAppContext) -> TestWindow {
+pub(super) fn found(cx: &mut TestAppContext) -> TestWindow {
     let window = TestWindow::open(cx);
     write(
         &window,

@@ -8,8 +8,18 @@ one of two folders lacks, and copies or moves them if you want.
 lists the duplicates by folder. You see which copy the rules keep and can decide
 otherwise for each file. What could not be checked is listed with the reason. If
 you want OneDrive files compared byte by byte, Unikat first says how much it has
-to download. Rule sets can be saved and reused. Nothing is deleted yet: the dry
-run and what comes after it are still missing.
+to download. Rule sets can be saved and reused.
+
+The dry run lists what would happen to which file, and why. Only after that and
+one more question Unikat deletes. Right before each file it checks that the file
+and a copy that stays are both there and unchanged; if not, the file stays, and
+Unikat says why. Files go to the trash. Where there is none, or a file does not
+fit, Unikat names the place, the number and the size, and deletes for good only
+if you agree. Each run has a log under *Logs*. If Unikat was interrupted, it
+says there what was done and can go on with the rest.
+
+Comparing folders, copying and moving, and judging pictures side by side are
+still missing.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 
@@ -18,8 +28,7 @@ Planned for version 1, on Windows, macOS and Linux, in German and English:
   the same time.
 - Named rule sets decide what counts as a match and which copy goes. Pictures
   can also be judged one by one, side by side.
-- A dry run lists what would happen before anything does.
-- Deleted files go to the trash. Where there is none, Unikat asks first.
+- Folders are compared, and files that one of them lacks are copied or moved.
 
 ## Structure
 
@@ -180,7 +189,7 @@ them needs an administrator.
 ## Settings and logs
 
 Unikat keeps `settings.json`, the saved rule sets in `rule_sets.json` and the
-folder `logs` in its data folder: on Linux
+folders `runs` and `logs` in its data folder: on Linux
 `~/.local/share/Unikat`, on Windows `%LOCALAPPDATA%\Unikat`, on macOS
 `~/Library/Application Support/Unikat`. `UNIKAT_DATA_DIR` chooses another one.
 
@@ -189,7 +198,11 @@ access to them is only in the keychain of the system: Keychain on macOS,
 Credential Manager on Windows, and on Linux the Secret Service, such as GNOME
 Keyring or KWallet.
 
-There is one log file per day, and seven are kept. Passwords and tokens are
+`runs` has a file for each time files were deleted: where the search was, its
+rules, and the path and fate of every file. They stay until you delete them and
+never leave your computer.
+
+In `logs` is what helps with errors. There is one file per day, and seven are kept. Passwords and tokens are
 filtered out of every line. A crash is also written as a report to
 `logs/crashes`, and Unikat mentions it on the next start. `UNIKAT_LOG` (for
 example `UNIKAT_LOG=debug`) overrides the level.
