@@ -1,5 +1,4 @@
 app-title = Unikat
-not-built-yet = This part is not finished yet.
 crash-last-time = Unikat crashed last time. A report is in the folder “logs/crashes” next to Unikat’s data.
 
 sidebar-label = Navigation
@@ -15,7 +14,7 @@ step-setup = Set up
 step-duplicates = Duplicates
 step-duplicates-purpose = This is where files with identical content are listed.
 step-folders = Compare folders
-step-folders-purpose = This is where you see which files one of two folders lacks.
+step-folders-purpose = Here you see which files one of two folders lacks, and can copy or move them.
 step-dry-run = Dry run
 step-dry-run-purpose = This is where you see what would happen before anything does.
 
@@ -199,6 +198,91 @@ found-download-stop = Stop comparing
 found-download-failed = Comparing byte by byte did not work: { $details }
 found-locked = This result has already been carried out and can no longer be changed. Start a new search to see how things are now.
 
+folders-searching = The search is still running. After that you see here what which folder lacks.
+folders-one-place = This needs two places. Choose a source and a target under “Set up”.
+folders-none = Neither place has files that the rule set includes.
+folders-none-shown = There are no folders here.
+folders-same-place = The two places overlap or are synchronized with each other. So Unikat copies and moves nothing here.
+folders-incomplete = { $name } was not searched to the end. So what was not found there does not count as missing: { $details }
+folders-all = All folders { $count }
+folders-different = Different { $count }
+folders-alone = No counterpart { $count }
+folders-list = Folders
+folders-files = Files
+folders-result = Result
+folders-count = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
+folders-same = The same
+folders-source-more = Source has { $count } more
+folders-target-more = Target has { $count } more
+folders-other-files = Different files
+folders-not-sure = Not everything checked
+folders-no-counterpart = No counterpart found
+folders-new-folder = No counterpart found. What you copy or move goes to the folder “{ $folder }” here.
+folders-common = { $count } of them on both sides
+folders-find-target = Find in target …
+folders-find-source = Find in source …
+folders-missing-target = { $count ->
+    [one] One file is missing in the target
+   *[other] { $count } files are missing in the target
+}
+folders-missing-source = { $count ->
+    [one] One file is missing in the source
+   *[other] { $count } files are missing in the source
+}
+folders-elsewhere-target = { $count ->
+    [one] One file is in another folder of the target
+   *[other] { $count } files are in another folder of the target
+}
+folders-elsewhere-source = { $count ->
+    [one] One file is in another folder of the source
+   *[other] { $count } files are in another folder of the source
+}
+folders-unclear-target = { $count ->
+    [one] One file may be in the target among what Unikat could not check
+   *[other] { $count } files may be in the target among what Unikat could not check
+}
+folders-unclear-source = { $count ->
+    [one] One file may be in the source among what Unikat could not check
+   *[other] { $count } files may be in the source among what Unikat could not check
+}
+folders-unchecked = { $count ->
+    [one] Unikat could not check something in this folder. You see why under “Duplicates”.
+   *[other] Unikat could not check { $count } files or folders here. You see why under “Duplicates”.
+}
+folders-nothing-missing = Nothing from here is missing on the other side.
+folders-select-all = Select all
+folders-copy = Copy
+folders-move = Move
+folders-copies-marked = { $count ->
+    [one] 1 copy marked
+   *[other] { $count } copies marked
+}
+folders-moves-marked = { $count ->
+    [one] 1 file marked to be moved
+   *[other] { $count } files marked to be moved
+}
+folders-will-copy = will be copied
+folders-will-move = will be moved
+folders-will-go = will be deleted as a duplicate
+folders-hint = Files that are there are never overwritten. Nothing has been transferred so far.
+folders-find-title-target = Find folder in target
+folders-find-title-source = Find folder in source
+folders-find-text = Unikat looks for “{ $name }” by the contents of the { $count ->
+    [one] one file
+   *[other] { $count } files
+} in it, not only by its name.
+folders-find-none = None of these files is there, and no folder has that name.
+folders-find-common = { $common } of { $count } files in common
+folders-find-name-only = Only the name is the same, no files in common
+folders-find-more = { $count ->
+    [one] One more folder has less in common.
+   *[other] { $count } more folders have less in common.
+}
+folders-find-choose = Compare this folder
+
 reason-placeholder = Only in the cloud and not on this computer
 reason-no-checksum = OneDrive gives no checksum
 reason-name = The name has characters that Unikat cannot handle safely
@@ -270,13 +354,16 @@ update-off = This build of Unikat does not look for updates.
 plan-banner = This is a dry run. No file has been changed yet. This is what would happen:
 plan-trash = to the trash
 plan-forever = delete for good
+plan-copy = copy
+plan-move = move
 plan-untouched = left alone
 plan-open = { $count } still to decide
 plan-filters = Show
 plan-show-all = All { $count }
 plan-show-deleted = Delete { $count }
+plan-show-transferred = Copy and move { $count }
 plan-show-untouched = Left alone { $count }
-plan-nothing = There is nothing to do: the search found no duplicates.
+plan-nothing = There is nothing to do: the search found no duplicates, and nothing is marked to be copied or moved.
 plan-list = Files
 plan-column-what = Action
 plan-column-file = File
@@ -290,12 +377,18 @@ plan-more-copies = { $count ->
 }
 plan-what-trash = Trash
 plan-what-forever = Delete for good
+plan-what-copy = Copy
+plan-what-move = Move
 plan-what-untouched = Left alone
 plan-stays-unchanged = unchanged
 plan-stays-all = all { $count } copies
 plan-why-open = Still to decide
 plan-why-same-file = The same file, not a copy
 plan-why-unconfirmed = Not compared byte by byte yet
+plan-why-missing-target = Missing in the target
+plan-why-missing-source = Missing in the source
+plan-why-renamed = New name: { $name }
+plan-why-move-forever = The original is deleted for good
 plan-by-rule = Rule
 plan-by-user = Your decision
 plan-save = Save list …
@@ -307,6 +400,17 @@ run-trash-title = { $count ->
    *[other] Move { $count } files to the trash?
 }
 run-trash-agree = Move to trash
+run-title = Run the plan?
+run-agree = Run
+run-copy-text = { $count ->
+    [one] “{ $name }” gets one copy ({ $size }).
+   *[other] “{ $name }” gets { $count } copies ({ $size }).
+}
+run-move-text = { $count ->
+    [one] One file ({ $size }) is moved to “{ $name }”. The original goes only after the copy was checked.
+   *[other] { $count } files ({ $size }) are moved to “{ $name }”. Each original goes only after its copy was checked.
+}
+run-transfer-checks = No file is overwritten. If a name is taken by then, the copy gets a number.
 run-trash-text = { $count ->
     [one] “{ $name }”: one file ({ $size }) goes to the trash.
    *[other] “{ $name }”: { $count } files ({ $size }) go to the trash.
@@ -329,6 +433,10 @@ run-forever-agree = { $count ->
     [one] Delete one file for good
    *[other] Delete { $count } files for good
 }
+run-forever-agree-all = { $count ->
+    [one] Run and delete one file for good
+   *[other] Run and delete { $count } files for good
+}
 run-forever-ask = { $count ->
     [one] Delete one file for good …
    *[other] Delete { $count } files for good …
@@ -338,13 +446,13 @@ run-shared-text = { $count ->
    *[other] { $count } files belong to others who shared them with you. They disappear for them, too.
 }
 run-checks = Before each file is deleted, Unikat checks again that the file and a copy that stays are there and unchanged.
-run-preparing = Unikat is getting ready to delete …
-run-working = Unikat is deleting
+run-preparing = Unikat is getting ready …
+run-working = Unikat is working
 run-stopping = Unikat is stopping
 run-progress = { $done } of { $total } files
 run-left-so-far = { $count ->
-    [one] One file was not deleted. You will see why at the end.
-   *[other] { $count } files were not deleted. You will see why at the end.
+    [one] It did not work with one file. You will see why at the end.
+   *[other] It did not work with { $count } files. You will see why at the end.
 }
 run-keep-open = Keep Unikat open until then. Everything that happens is in the log.
 run-stop = Stop
@@ -353,27 +461,30 @@ run-go-on = { $count ->
    *[other] Go on with { $count } files
 }
 run-back = Back to the dry run
-run-not-started = Nothing was deleted
-run-synced = The two places are synchronized with each other by now. What is deleted in one disappears from the other, too. So Unikat deletes nothing here.
-run-log-failed = The log cannot be written or read. Without a log, Unikat deletes nothing. ({ $details })
+run-not-started = Nothing was changed
+run-synced = The two places are synchronized with each other by now. What is deleted in one disappears from the other, too. So Unikat changes nothing here.
+run-log-failed = The log cannot be written or read. Without a log, Unikat changes nothing. ({ $details })
 run-place-failed = A place cannot be reached. Is the drive connected? ({ $details })
-run-busy = Unikat is still deleting files. After that you can search again.
-run-update-waits = The update waits until Unikat has finished deleting.
-run-update-first = Unikat is installing an update and restarts after that. Delete the files then.
-run-quit-title = Unikat is deleting
-run-quit-text = Unikat finishes the files it is working on and then quits. You can go on with the rest later under “Logs”.
+run-full = There is not enough space for “{ $file }”. Free some at the other place or, if Unikat copies from OneDrive, on this computer. Then you can go on.
+run-busy = Unikat is still working on your files. After that you can search again.
+run-update-waits = The update waits until Unikat has finished with your files.
+run-update-first = Unikat is installing an update and restarts after that. Run the plan then.
+run-quit-title = Unikat is working
+run-quit-text = Unikat stops as soon as no file is half done, and then quits. You can go on with the rest later under “Logs”.
 run-quit-agree = Stop and quit
 
 logs-title = Logs
-logs-purpose = For every run, this says what was deleted, what was not, and why.
-logs-none = No log yet. There will be one as soon as Unikat deletes files.
-logs-interrupted = Unikat was interrupted while deleting. Under “Logs” you can see what was done and go on with the rest.
+logs-purpose = For every run, this says what was deleted, copied and moved, what was not, and why.
+logs-none = No log yet. There will be one as soon as Unikat deletes, copies or moves files.
+logs-interrupted = Unikat was interrupted while working on your files. Under “Logs” you can see what was done and go on with the rest.
 log-reading = Reading …
 log-back = All logs
 log-unreadable = “{ $file }” cannot be read: { $details }
 log-interrupted = interrupted
 log-count-deleted = { $count } deleted
-log-count-left = { $count } not deleted
+log-count-copied = { $count } copied
+log-count-moved = { $count } moved
+log-count-left = { $count } not done
 log-count-open = { $count } open
 log-result-done = Done
 log-result-but = { $count ->
@@ -390,9 +501,12 @@ log-started = { $name }, started { $started }
 log-ended-early = The run ended early: { $details }
 log-trashed-total = in the trash
 log-deleted-total = deleted for good
-log-left-total = not deleted
+log-copied-total = copied
+log-moved-total = moved
+log-stayed-total = copied, original still there
+log-left-total = not done
 log-open-total = still open
-log-show-left = Not deleted { $count }
+log-show-left = Not done { $count }
 log-column-what = Result
 log-open = Open
 log-unclear = Unclear
@@ -400,12 +514,21 @@ log-unclear-why = Unikat was interrupted here. It checks the file when you go on
 log-trashed = In the trash
 log-deleted = Deleted for good
 log-presumed-why = Most likely deleted right before the interruption
+log-copied = Copied
+log-moved = Moved
+log-stayed = Only copied
+log-not-copied = Not copied
+log-not-moved = Not moved
+log-original-trashed = The original is in the trash
+log-original-deleted = The original is deleted for good
 log-left = Not deleted
 log-why-changed = Changed since the search
 log-why-gone = Was gone already
 log-why-no-copy = No unchanged copy is left
 log-why-same-file = The same file as the copy
 log-why-no-trash = The trash does not take it
+log-why-not-whole = OneDrive does not hand out the whole file. Live Photos would lose their video, so the original stays.
+log-why-altered = OneDrive changed the copy “{ $name }” when it stored it. It is there, and the original stays.
 log-why-failed = Error: { $details }
 log-save = Save log …
 log-file-name = Unikat log

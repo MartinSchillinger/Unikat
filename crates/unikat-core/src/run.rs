@@ -119,12 +119,31 @@ pub enum State {
 }
 
 impl State {
-    /// The copy of a file that is moved, as soon as there is one.
-    fn copy(&self) -> Option<&FileEntry> {
+    /// The copy on the other side, as soon as it is there.
+    pub fn copy(&self) -> Option<&FileEntry> {
         match self {
-            State::Copied(copy) | State::Removing { copy, .. } | State::Done(Outcome::Stayed { copy, .. }) => {
+            State::Copied(copy)
+            | State::Removing { copy, .. }
+            | State::Done(Outcome::Copied(copy) | Outcome::Moved { copy, .. } | Outcome::Stayed { copy, .. }) => {
                 Some(copy)
             }
+            _ => None,
+        }
+    }
+
+    /// Whether everything that was planned for the file was done.
+    pub fn is_done(&self) -> bool {
+        match self {
+            State::Done(Outcome::Left(_) | Outcome::Stayed { .. }) => false,
+            State::Done(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Which way the file went, if it is gone.
+    pub fn went(&self) -> Option<Way> {
+        match self {
+            State::Done(Outcome::Deleted(way) | Outcome::Presumed(way) | Outcome::Moved { way, .. }) => Some(*way),
             _ => None,
         }
     }
@@ -153,6 +172,11 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// How many files something did not work with.
+    pub fn failed(&self) -> usize {
+        self.stayed.files + self.left.files
+    }
+
     pub(crate) fn of(steps: &[Step], states: &[State]) -> Self {
         let mut summary = Self::default();
         for (step, state) in steps.iter().zip(states) {
@@ -534,7 +558,8 @@ impl Run {
             Error::NoTrash(_) => Why::NoTrash,
             Error::NotWhole(_) => Why::NotWhole,
             Error::Altered(path) => Why::Altered(path),
-            Error::Full(_)
+            Error::Away
+            | Error::Full(_)
             | Error::Offline(_)
             | Error::SignedOut
             | Error::Declined

@@ -19,6 +19,10 @@ pub enum Error {
     #[error("{0} cannot go to a trash")]
     NoTrash(String),
 
+    /// The drive a folder was on is not there any more, although the folder is.
+    #[error("the drive went away")]
+    Away,
+
     /// Another file has the name of one that was to be created. It was left
     /// alone.
     #[error("there already is a file {0}")]

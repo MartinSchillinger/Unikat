@@ -747,8 +747,13 @@ async fn the_user_can_say_which_folders_belong_together() {
         paths(None, Some("2024/Fest")),
     ];
     assert_eq!(pair_paths(&found), expected);
+    // Nothing changes if they belong together already.
+    found.transfer(&[b], Some("Events/Sommerfest"), Some(Kind::Copy));
+    assert!(found.assign(Side::Target, "Events/Sommerfest", "2024/Fest"));
+    assert_eq!(found.transfer_of(b), Some(Kind::Copy));
     // From the other side, too. Then the first folder is free again.
     assert!(found.assign(Side::Target, "Events/Sommerfest", "Oker"));
+    assert_eq!(found.transfer_of(b), None, "its folder lost the other one");
     assert_eq!(pair_paths(&found), [same, paths(Some("Oker"), Some("Events/Sommerfest"))]);
     assert!(!found.assign(Side::Source, "2024/Fest", "gone"));
 }

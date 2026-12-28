@@ -225,18 +225,23 @@ impl Comparison {
 
     /// Says that two folders belong together, whatever they hold: `path` on this
     /// side and `other` on the other one. Says `false` if one of them was not
-    /// found. What was to be transferred from them has to be chosen again.
+    /// found. What was to be transferred from a folder has to be chosen again if
+    /// it belongs to another one now.
     #[must_use]
     pub fn assign(&mut self, side: Side, path: &str, other: &str) -> bool {
         let is_known = |side, path| self.folders.at(side).folders.contains_key(path);
         if !is_known(side, path) || !is_known(side.other(), other) {
             return false;
         }
-        for (side, path) in [(side, path), (side.other(), other)] {
-            for id in &self.folders.at(side).folders[path].files {
-                self.marks.remove(id);
-            }
-        }
+        // The folders these two belonged to so far get another one as well.
+        let mut touched = vec![(side, path.to_owned()), (side.other(), other.to_owned())];
+        touched.extend(self.assigned[side_index(side)].get(path).map(|before| (side.other(), before.clone())));
+        touched.extend(self.assigned[side_index(side.other())].get(other).map(|before| (side, before.clone())));
+        let counterparts = |this: &Self| -> Vec<Option<String>> {
+            touched.iter().map(|(side, path)| this.counterpart(*side, path).map(str::to_owned)).collect()
+        };
+        let before = counterparts(self);
+
         let [here, there] = [side_index(side), side_index(side.other())];
         if let Some(before) = self.assigned[here].insert(path.to_owned(), other.to_owned()) {
             self.assigned[there].remove(&before);
@@ -245,6 +250,15 @@ impl Comparison {
             && before != path
         {
             self.assigned[here].remove(&before);
+        }
+
+        let after = counterparts(self);
+        for (i, (side, path)) in touched.iter().enumerate() {
+            if before[i] != after[i] {
+                for id in &self.folders.at(*side).folders[path].files {
+                    self.marks.remove(id);
+                }
+            }
         }
         true
     }

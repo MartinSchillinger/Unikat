@@ -246,6 +246,7 @@ mod tests {
         ("done", "3 GB"),
         ("total", "4 GB"),
         ("source", "s"),
+        ("common", "3"),
         ("target", "t"),
     ];
 

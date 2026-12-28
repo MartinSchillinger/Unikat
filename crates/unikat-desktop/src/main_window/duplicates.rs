@@ -888,7 +888,7 @@ impl Render for DuplicatesPage {
 }
 
 /// What a folder is called in the lists. The top has no name of its own.
-fn folder_name(path: &str, cx: &App) -> SharedString {
+pub(super) fn folder_name(path: &str, cx: &App) -> SharedString {
     if path.is_empty() { t(cx, "found-top") } else { path.to_owned().into() }
 }
 
@@ -937,7 +937,7 @@ fn render_bar(name: SharedString, read: Option<(Total, Total)>, cx: &App) -> Any
 }
 
 /// Something the user should know that is no error.
-fn notice(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
+pub(super) fn notice(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
         .id(id)
@@ -954,7 +954,7 @@ fn notice(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
 }
 
 /// Stands where a list would be if there was anything in it.
-fn render_nothing(text: SharedString, cx: &App) -> AnyElement {
+pub(super) fn render_nothing(text: SharedString, cx: &App) -> AnyElement {
     div()
         .id("found-nothing")
         .role(Role::Note)

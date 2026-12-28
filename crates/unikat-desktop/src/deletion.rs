@@ -1,4 +1,4 @@
-//! The run that deletes files, for the whole window.
+//! The run that deletes, copies and moves files, for the whole window.
 //!
 //! There is one at a time. It goes on whatever page is open, and it is not
 //! called off when a view goes: [`Deletion::stop`] lets it end properly.
@@ -12,7 +12,7 @@ use gpui_kit::{App, AppContext, AsyncApp, Context, EventEmitter, SharedString, T
 use unikat_core::compare::Plan;
 use unikat_core::place::Scope;
 use unikat_core::rules::RuleSet;
-use unikat_core::run::{Outcome, Run, State, Why, log};
+use unikat_core::run::{Run, State, log};
 use unikat_core::{Error, Result, compare};
 
 use crate::i18n::{t, t_args};
@@ -22,7 +22,7 @@ use crate::{accounts, background, toast};
 /// How often the window shows how far the run is.
 const TICK: Duration = Duration::from_millis(200);
 
-/// What is to be deleted, from the search that found it.
+/// What is to be done, from the search that found it.
 #[derive(Clone)]
 pub struct Order {
     pub search: Arc<compare::Search>,
@@ -38,7 +38,7 @@ pub struct Ended;
 enum Phase {
     #[default]
     Idle,
-    /// Nothing is deleted yet. Dropping the task calls it off.
+    /// Nothing is changed yet. Dropping the task calls it off.
     Preparing(#[allow(dead_code)] Task<()>),
     Working(#[allow(dead_code)] Task<()>),
 }
@@ -63,7 +63,7 @@ impl Deletion {
         self.run.as_ref()
     }
 
-    /// Whether files are deleted right now, or are about to be.
+    /// Whether files are changed right now, or are about to be.
     pub fn is_busy(&self) -> bool {
         !matches!(self.phase, Phase::Idle)
     }
@@ -94,11 +94,11 @@ impl Deletion {
     /// The files the trash did not take, by position in [`Run::steps`].
     pub fn without_trash(&self) -> Vec<usize> {
         let states = self.run.as_ref().map(|run| run.states()).unwrap_or_default();
-        let refused = |(i, state)| (state == State::Done(Outcome::Left(Why::NoTrash))).then_some(i);
+        let refused = |(i, state): (usize, State)| state.has_no_trash().then_some(i);
         states.into_iter().enumerate().filter_map(refused).collect()
     }
 
-    /// Deletes what was ordered. The files in `agreed` go for good if there is
+    /// Does what was ordered. The files in `agreed` go for good if there is
     /// no trash: the user was told about exactly these.
     pub fn start(&mut self, order: Order, agreed: HashSet<usize>, cx: &mut Context<Self>) {
         let folder = logs_folder(cx);
@@ -136,7 +136,7 @@ impl Deletion {
                 }
                 Err(error) => this.end(Err(error), cx),
             })
-            .ok(); // the window is closed, and nothing was deleted
+            .ok(); // the window is closed, and nothing was changed
         }));
         cx.notify();
     }
@@ -146,7 +146,7 @@ impl Deletion {
     pub fn work(&mut self, agreed: HashSet<usize>, cx: &mut Context<Self>) {
         let Some(run) = self.run.clone().filter(|_| self.can_start(cx)) else { return };
         (self.problem, self.stopping) = (None, false);
-        tracing::info!(files = run.steps().len(), "deleting files");
+        tracing::info!(files = run.steps().len(), "working on files");
         let work = background::run(async move { run.work(agreed, &|_| {}).await });
         self.phase = Phase::Working(cx.spawn(async move |this, cx| {
             let ticking = cx.spawn({
@@ -162,7 +162,7 @@ impl Deletion {
 
     fn end(&mut self, result: Result<()>, cx: &mut Context<Self>) {
         if let Err(error) = result {
-            tracing::warn!(%error, "deleting ended early");
+            tracing::warn!(%error, "a run ended early");
             self.problem = Some(describe(&error, cx));
         }
         (self.phase, self.stopping) = (Phase::Idle, false);
@@ -231,6 +231,8 @@ pub fn describe(error: &Error, cx: &App) -> SharedString {
     match error {
         Error::Synced => t(cx, "run-synced"),
         Error::Log(details) => t_args(cx, "run-log-failed", &[("details", details)]),
+        Error::Full(file) => t_args(cx, "run-full", &[("file", file)]),
+        Error::Away => t_args(cx, "run-place-failed", &[("details", &error.to_string())]),
         Error::Io(details) => t_args(cx, "run-place-failed", &[("details", &details.to_string())]),
         error => accounts::describe(error, cx),
     }

@@ -5,6 +5,8 @@ mod accounts;
 mod dry_run;
 mod duplicates;
 mod file_list;
+mod folder_search;
+mod folders;
 mod logs;
 mod rules;
 mod settings;
@@ -32,6 +34,7 @@ use crate::{controls, format, rule_library, search_run, theme, title_bar, toast}
 
 use dry_run::{DryRunPage, SearchAgain};
 use duplicates::{DuplicatesPage, Wish};
+use folders::{FoldersPage, ShowPlan};
 use logs::{LogsPage, Resume};
 use rules::RulesPage;
 use setup::SetupPage;
@@ -94,12 +97,13 @@ pub struct MainWindow {
     page: Page,
     setup: Entity<SetupPage>,
     rules: Entity<RulesPage>,
-    /// The search the user started last, and the page with its result.
+    /// The search the user started last, and the pages with its result.
     run: Option<Entity<SearchRun>>,
     duplicates: Option<Entity<DuplicatesPage>>,
+    folders: Option<Entity<FoldersPage>>,
     dry_run: Entity<DryRunPage>,
     logs: Entity<LogsPage>,
-    /// The run that deletes files, whatever page is open.
+    /// The run that changes files, whatever page is open.
     deletion: Entity<Deletion>,
     focus: FocusHandle,
     updates: gpui_kit::Entity<updates::Updates>,
@@ -143,6 +147,7 @@ impl MainWindow {
             rules,
             run: None,
             duplicates: None,
+            folders: None,
             dry_run,
             logs,
             deletion,
@@ -185,7 +190,7 @@ impl MainWindow {
         });
     }
 
-    /// While files are deleted, what a search finds would not be true any more.
+    /// While files are changed, what a search finds would not be true any more.
     /// Tells the user so.
     fn refuse_search(&self, cx: &mut Context<Self>) -> bool {
         let busy = self.deletion.read(cx).is_busy();
@@ -206,7 +211,7 @@ impl MainWindow {
         self.open_search(run, window, cx);
     }
 
-    /// Shows a search instead of the last one. No files may be being deleted.
+    /// Shows a search instead of the last one. No files may be being changed.
     pub fn open_search(&mut self, run: Entity<SearchRun>, window: &mut Window, cx: &mut Context<Self>) {
         self.deletion.update(cx, |deletion, cx| deletion.clear(cx));
         self.dry_run.update(cx, |page, cx| page.set_search(run.clone(), cx));
@@ -215,7 +220,7 @@ impl MainWindow {
         let page = cx.new(|cx| DuplicatesPage::new(run.clone(), window, cx));
         cx.subscribe_in(&page, window, |this, _, wish, window, cx| match wish {
             Wish::Cancel => {
-                (this.run, this.duplicates) = (None, None);
+                (this.run, this.duplicates, this.folders) = (None, None, None);
                 this.dry_run.update(cx, |page, cx| page.clear_search(cx));
                 this.show(Page::Search(Step::Setup), cx);
             }
@@ -224,18 +229,22 @@ impl MainWindow {
                     this.ask_to_search(search, window, cx);
                 }
             }
-            Wish::Continue => {
-                this.show(Page::Search(Step::DryRun), cx);
-                // Without a dry run, the question comes at once.
-                let ask = this.run.as_ref().is_some_and(|run| !run.read(cx).setup().rules.dry_run);
-                if ask && this.deletion.read(cx).run().is_none() {
-                    this.dry_run.update(cx, |page, cx| page.ask(window, cx));
-                }
-            }
+            Wish::Continue => this.show_plan(window, cx),
         })
         .detach();
-        (self.run, self.duplicates) = (Some(run), Some(page));
+        let folders = cx.new(|cx| FoldersPage::new(run.clone(), cx));
+        cx.subscribe_in(&folders, window, |this, _, _: &ShowPlan, window, cx| this.show_plan(window, cx)).detach();
+        (self.run, self.duplicates, self.folders) = (Some(run), Some(page), Some(folders));
         self.show(Page::Search(Step::Duplicates), cx);
+    }
+
+    fn show_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(Page::Search(Step::DryRun), cx);
+        // Without a dry run, the question comes at once.
+        let ask = self.run.as_ref().is_some_and(|run| !run.read(cx).setup().rules.dry_run);
+        if ask && self.deletion.read(cx).run().is_none() {
+            self.dry_run.update(cx, |page, cx| page.ask(window, cx));
+        }
     }
 
     /// What the last search is called: the places it goes through.
@@ -264,12 +273,12 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// The run that deletes files.
+    /// The run that changes files.
     pub fn deletion(&self) -> &Entity<Deletion> {
         &self.deletion
     }
 
-    /// Whether the window can close now. If files are deleted, the user is
+    /// Whether the window can close now. If files are changed, the user is
     /// asked, and it closes once the run has ended properly.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.deletion.read(cx).is_busy() {
@@ -371,17 +380,15 @@ impl MainWindow {
                     .border_color(theme.border)
                     .children(tabs),
             )
-            .child(match step {
-                Step::Setup => self.setup.clone().into_any_element(),
-                Step::Duplicates => match &self.duplicates {
-                    Some(page) => page.clone().into_any_element(),
-                    None => {
-                        let note = t(cx, "found-no-search");
-                        empty(step.icon(), t(cx, step.id()), t(cx, step.purpose()), note, cx).into_any_element()
-                    }
-                },
-                Step::DryRun => self.dry_run.clone().into_any_element(),
-                _ => coming(step.icon(), t(cx, step.id()), t(cx, step.purpose()), cx).into_any_element(),
+            .child(match (step, &self.duplicates, &self.folders) {
+                (Step::Setup, ..) => self.setup.clone().into_any_element(),
+                (Step::DryRun, ..) => self.dry_run.clone().into_any_element(),
+                (Step::Duplicates, Some(page), _) => page.clone().into_any_element(),
+                (Step::Folders, _, Some(page)) => page.clone().into_any_element(),
+                (Step::Duplicates | Step::Folders, ..) => {
+                    let note = t(cx, "found-no-search");
+                    empty(step.icon(), t(cx, step.id()), t(cx, step.purpose()), note, cx).into_any_element()
+                }
             })
             .into_any_element()
     }
@@ -448,11 +455,6 @@ fn heading(title: SharedString) -> impl IntoElement {
         .text_2xl()
         .font_weight(FontWeight::BOLD)
         .child(title)
-}
-
-/// Stands where a part of Unikat is not built yet, and says what it will do.
-fn coming(icon: IconName, title: SharedString, purpose: SharedString, cx: &App) -> impl IntoElement {
-    empty(icon, title, purpose, t(cx, "not-built-yet"), cx)
 }
 
 /// Stands where there is nothing to show yet, and says what will be there.

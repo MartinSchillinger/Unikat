@@ -90,6 +90,12 @@ impl Comparison {
         position.is_some_and(|&position| self.duplicates[position].goes(id))
     }
 
+    /// Whether the user chose files to be transferred, or which folders belong
+    /// together.
+    pub fn has_folder_choices(&self) -> bool {
+        !self.marks.is_empty() || self.assigned.iter().any(|assigned| !assigned.is_empty())
+    }
+
     pub(super) fn planned_transfers(&self) -> Vec<Transfer> {
         let mut planned = [HashSet::new(), HashSet::new()];
         let marks = self.marks.iter().filter_map(|(&id, mark)| Some((id, mark, self.transfer_of(id)?)));

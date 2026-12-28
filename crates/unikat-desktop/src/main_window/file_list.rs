@@ -3,7 +3,7 @@
 
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{KeyDownEvent, UniformListScrollHandle, uniform_list};
-use unikat_core::compare::Located;
+use unikat_core::compare::{Kind, Located, Step as Planned};
 use unikat_core::place::Side;
 use unikat_core::run::{Outcome, State, Way, Why};
 
@@ -23,10 +23,10 @@ pub(super) enum Tone {
     Alarming,
 }
 
-/// Which copies stay.
+/// Which copies stay, or where the new one is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Stays {
-    Copies { first: Located, more: usize },
+    Copies { side: Side, path: String, more: usize },
     Text(SharedString),
 }
 
@@ -63,34 +63,65 @@ pub(super) fn side_name(side: Side, two: bool, cx: &App) -> SharedString {
 /// The copies that stay, for [`Row::stays`].
 pub(super) fn copies(stays: &[Located]) -> Stays {
     match stays {
-        [first, more @ ..] => Stays::Copies { first: first.clone(), more: more.len() },
+        [first, more @ ..] => Stays::Copies { side: first.side, path: first.entry.path.clone(), more: more.len() },
         [] => Stays::Text(SharedString::default()),
     }
 }
 
 /// How far a file of a run is: a word for it, and why.
-pub(super) fn state_text(state: &State, cx: &App) -> (SharedString, Tone, SharedString) {
+pub(super) fn state_text(step: &Planned, state: &State, cx: &App) -> (SharedString, Tone, SharedString) {
     let none = SharedString::default();
+    let kind = step.transfer().map(unikat_core::compare::Transfer::kind);
     match state {
         State::Open => (t(cx, "log-open"), Tone::Quiet, none),
-        State::Begun(_) => (t(cx, "log-unclear"), Tone::Alarming, t(cx, "log-unclear-why")),
+        State::Begun(_) | State::Copying | State::Copied(_) | State::Removing { .. } => {
+            (t(cx, "log-unclear"), Tone::Alarming, t(cx, "log-unclear-why"))
+        }
         State::Done(Outcome::Deleted(Way::Trash)) => (t(cx, "log-trashed"), Tone::Plain, none),
         State::Done(Outcome::Deleted(Way::Forever)) => (t(cx, "log-deleted"), Tone::Plain, none),
         State::Done(Outcome::Presumed(way)) => {
             let what = if *way == Way::Trash { "log-trashed" } else { "log-deleted" };
             (t(cx, what), Tone::Plain, t(cx, "log-presumed-why"))
         }
-        State::Done(Outcome::Left(why)) => {
-            let why = match why {
-                Why::Changed => t(cx, "log-why-changed"),
-                Why::Gone => t(cx, "log-why-gone"),
-                Why::NoCopy => t(cx, "log-why-no-copy"),
-                Why::SameFile => t(cx, "log-why-same-file"),
-                Why::NoTrash => t(cx, "log-why-no-trash"),
-                Why::Failed(details) => t_args(cx, "log-why-failed", &[("details", details)]),
-            };
-            (t(cx, "log-left"), Tone::Alarming, why)
+        State::Done(Outcome::Copied(_)) => (t(cx, "log-copied"), Tone::Plain, none),
+        State::Done(Outcome::Moved { way, .. }) => {
+            let why = if *way == Way::Trash { "log-original-trashed" } else { "log-original-deleted" };
+            (t(cx, "log-moved"), Tone::Plain, t(cx, why))
         }
+        State::Done(Outcome::Stayed { why, .. }) => (t(cx, "log-stayed"), Tone::Alarming, why_text(why, cx)),
+        State::Done(Outcome::Left(why)) => {
+            let what = match kind {
+                None => "log-left",
+                Some(Kind::Copy) => "log-not-copied",
+                Some(Kind::Move) => "log-not-moved",
+            };
+            (t(cx, what), Tone::Alarming, why_text(why, cx))
+        }
+    }
+}
+
+fn why_text(why: &Why, cx: &App) -> SharedString {
+    match why {
+        Why::Changed => t(cx, "log-why-changed"),
+        Why::Gone => t(cx, "log-why-gone"),
+        Why::NoCopy => t(cx, "log-why-no-copy"),
+        Why::SameFile => t(cx, "log-why-same-file"),
+        Why::NoTrash => t(cx, "log-why-no-trash"),
+        Why::NotWhole => t(cx, "log-why-not-whole"),
+        Why::Altered(path) => t_args(cx, "log-why-altered", &[("name", path)]),
+        Why::Failed(details) => t_args(cx, "log-why-failed", &[("details", details)]),
+    }
+}
+
+/// Why a file is transferred: it is missing on the other side. A new name is
+/// named.
+pub(super) fn missing_text(from: Side, path: &str, to: &str, cx: &App) -> SharedString {
+    use unikat_core::names::name;
+    let missing = t(cx, if from == Side::Source { "plan-why-missing-target" } else { "plan-why-missing-source" });
+    if name(path) == name(to) {
+        missing
+    } else {
+        format!("{missing}. {}", t_args(cx, "plan-why-renamed", &[("name", name(to))])).into()
     }
 }
 
@@ -104,7 +135,7 @@ pub(super) struct Filter {
 /// The ways to narrow down the list, of which one is chosen.
 pub(super) fn render_filters(
     filters: Vec<Filter>,
-    cx: &mut App,
+    cx: &App,
     choose: impl Fn(&'static str, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let theme = cx.theme().clone();
@@ -239,7 +270,7 @@ fn render_row(index: usize, row: Row, two: bool, cx: &App) -> AnyElement {
     };
     let from = place(row.side, &row.path, 0);
     let stays = match &row.stays {
-        Stays::Copies { first, more } => Ok(place(first.side, &first.entry.path, *more)),
+        Stays::Copies { side, path, more } => Ok(place(*side, path, *more)),
         Stays::Text(text) => Err(text.clone()),
     };
     let spoken = match &stays {
@@ -303,13 +334,13 @@ pub(super) fn table(what: SharedString, rows: Vec<Row>, two: bool, cx: &App) -> 
     let head = std::iter::once(what).chain(head.map(|key| t(cx, key))).map(|name| name.to_string()).collect();
     let rows = rows.into_iter().map(|row| {
         let stays = match row.stays {
-            Stays::Copies { first, more } => {
+            Stays::Copies { side, path, more } => {
                 let more = if more > 0 {
                     t_args(cx, "plan-more-copies", &[("count", &more.to_string())])
                 } else {
                     SharedString::default()
                 };
-                format!("{}: {} {more}", side_name(first.side, two, cx), first.entry.path).trim_end().to_owned()
+                format!("{}: {path} {more}", side_name(side, two, cx)).trim_end().to_owned()
             }
             Stays::Text(text) => text.to_string(),
         };

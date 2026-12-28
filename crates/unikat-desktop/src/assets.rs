@@ -18,6 +18,7 @@ icon_assets!(
         Copy,
         FileText,
         Folder,
+        FolderSearch,
         FolderTree,
         ListChecks,
         Monitor,

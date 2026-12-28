@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui_kit::{App, Context, SharedString, Task};
-use unikat_core::compare::{self, By, Comparison, FileId, State, Total};
+use unikat_core::compare::{self, By, Comparison, FileId, Kind, State, Total};
 use unikat_core::onedrive::{self, Account, OneDrive};
 use unikat_core::place::{Place, Scope, Side, SyncedFolder};
 use unikat_core::rules::RuleSet;
@@ -90,6 +90,8 @@ pub struct SearchRun {
     /// Counts the results: the first one and the one after comparing byte by
     /// byte.
     results: usize,
+    /// How often the user said which folders belong together.
+    pairings: usize,
     locked: bool,
 }
 
@@ -111,6 +113,7 @@ impl SearchRun {
             progress: Progress::default(),
             work: Some(work),
             results: 0,
+            pairings: 0,
             locked: false,
         }
     }
@@ -123,6 +126,7 @@ impl SearchRun {
             progress: Progress::default(),
             work: None,
             results: 1,
+            pairings: 0,
             locked: false,
         }
     }
@@ -176,10 +180,12 @@ impl SearchRun {
     pub fn has_decisions(&self) -> bool {
         let by_user = |state: &State| matches!(state, State::Keep { by: By::User, .. });
         !self.locked
-            && self.finished().is_some_and(|f| f.comparison.duplicates().iter().any(|one| by_user(one.state())))
+            && self.finished().is_some_and(|f| {
+                f.comparison.has_folder_choices() || f.comparison.duplicates().iter().any(|one| by_user(one.state()))
+            })
     }
 
-    /// Ends deciding, once files are being deleted. The result shows what was
+    /// Ends deciding, once files are being changed. The result shows what was
     /// there before then.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         self.locked = true;
@@ -205,6 +211,29 @@ impl SearchRun {
             comparison.reset(duplicate);
             cx.notify();
         }
+    }
+
+    /// Marks missing files to be copied or moved to this folder on the other
+    /// side, or takes that back, see [`Comparison::transfer`].
+    pub fn transfer(&mut self, files: &[FileId], folder: Option<&str>, kind: Option<Kind>, cx: &mut Context<Self>) {
+        if let Some(comparison) = self.decidable() {
+            comparison.transfer(files, folder, kind);
+            cx.notify();
+        }
+    }
+
+    /// Says that two folders belong together, see [`Comparison::assign`].
+    pub fn assign(&mut self, side: Side, path: &str, other: &str, cx: &mut Context<Self>) {
+        // It is only refused where the page offers nothing to press.
+        if self.decidable().is_some_and(|comparison| comparison.assign(side, path, other)) {
+            self.pairings += 1;
+            cx.notify();
+        }
+    }
+
+    /// Changes when folders belong together in another way.
+    pub fn pairings(&self) -> usize {
+        self.results + self.pairings
     }
 
     fn decidable(&mut self) -> Option<&mut Comparison> {

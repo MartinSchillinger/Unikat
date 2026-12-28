@@ -7,13 +7,13 @@ use gpui_kit::component::Disableable;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::{Entity, EventEmitter, UniformListScrollHandle};
-use unikat_core::compare::{By, Deletion as Step, Plan, Total, Untouched};
+use unikat_core::compare::{By, Kind, Plan, Step as Planned, Total, Untouched};
 use unikat_core::onedrive::AccountKind;
 use unikat_core::place::{Place, Scope, Side};
 use unikat_core::run::log::Logged;
 use unikat_core::run::place_of;
 
-use super::file_list::{self, Filter, Row, Stays, Tone, copies};
+use super::file_list::{self, Filter, Row, Stays, Tone, copies, missing_text};
 use super::logs::render_done;
 use super::*;
 use crate::controls::problem;
@@ -31,6 +31,7 @@ enum Show {
     #[default]
     All,
     Deleted,
+    Transferred,
     Untouched,
 }
 
@@ -39,11 +40,13 @@ pub struct DryRunPage {
     deletion: Entity<Deletion>,
     /// Made when it is needed, and again after every decision.
     plan: Option<Arc<Plan>>,
+    /// [`Plan::steps`] of it.
+    steps: Arc<[Planned]>,
     show: Show,
     scroll: UniformListScrollHandle,
     /// What came of the run that ended.
     done: Option<Arc<Logged>>,
-    /// Whether only the files are shown that were not deleted.
+    /// Whether only the files are shown with which something did not work.
     only_left: bool,
     /// The user was asked about files that the trash did not take.
     asked: bool,
@@ -64,6 +67,7 @@ impl DryRunPage {
             search: None,
             deletion,
             plan: None,
+            steps: Arc::default(),
             show: Show::default(),
             scroll: UniformListScrollHandle::new(),
             done: None,
@@ -97,7 +101,14 @@ impl DryRunPage {
     fn order(&mut self, cx: &App) -> Option<Order> {
         let search = self.search.as_ref().filter(|_| !self.spent)?.read(cx);
         let finished = search.finished()?;
-        let plan = self.plan.get_or_insert_with(|| Arc::new(finished.comparison.plan())).clone();
+        let plan = match &self.plan {
+            Some(plan) => plan.clone(),
+            None => {
+                let plan = Arc::new(finished.comparison.plan());
+                self.steps = plan.steps().into();
+                self.plan.insert(plan).clone()
+            }
+        };
         let setup = search.setup();
         Some(Order { search: finished.search.clone(), scope: setup.scope.clone(), rules: setup.rules.clone(), plan })
     }
@@ -107,36 +118,51 @@ impl DryRunPage {
         if !self.deletion.update(cx, |deletion, cx| deletion.can_start(cx)) {
             return;
         }
-        let Some(order) = self.order(cx).filter(|order| !order.plan.deletions().is_empty()) else { return };
-        let steps = order.plan.deletions();
-        let on = |side| concerned(steps, |_, step| step.file().side == side);
+        let Some(order) = self.order(cx).filter(|order| !order.plan.is_empty()) else { return };
+        let steps = self.steps.clone();
+        let on = |side| concerned(&steps, |step| step.removes() && step.file().side == side);
         let sides = Side::BOTH.map(|side| (side, on(side)));
         let (mut trash, mut forever) = (Vec::new(), Vec::new());
         for (side, files) in sides.into_iter().filter(|(_, files)| !files.is_empty()) {
             let has_trash = has_trash(&order, side);
             if has_trash { &mut trash } else { &mut forever }.push((side, files));
         }
-        let shared = concerned(steps, |_, step| is_shared(&order, step));
         let mut text = Vec::new();
+        for (kind, key) in [(Kind::Copy, "run-copy-text"), (Kind::Move, "run-move-text")] {
+            for side in Side::BOTH {
+                let total = order.plan.transferred(side, kind);
+                if total.files > 0 {
+                    text.push(place_text(key, &order.scope, side.other(), total, cx));
+                }
+            }
+        }
+        let transfers = order.plan.transfers().len();
+        if transfers > 0 {
+            text.push(t(cx, "run-transfer-checks"));
+        }
         for (side, files) in &forever {
-            text.push(place_text("run-forever-text", &order.scope, *side, total(steps, files), cx));
+            text.push(place_text("run-forever-text", &order.scope, *side, total(&steps, files), cx));
         }
         if !forever.is_empty() {
             text.push(t(cx, "run-forever-copies"));
         }
         for (side, files) in &trash {
-            text.push(place_text("run-trash-text", &order.scope, *side, total(steps, files), cx));
+            text.push(place_text("run-trash-text", &order.scope, *side, total(&steps, files), cx));
             text.extend(retention(&order.scope, *side, cx));
         }
+        let shared = concerned(&steps, |step| step.removes() && is_shared(&order, step));
         if !shared.is_empty() {
             text.push(count_text("run-shared-text", shared.len(), cx));
         }
-        text.push(t(cx, "run-checks"));
+        if !(trash.is_empty() && forever.is_empty()) {
+            text.push(t(cx, "run-checks"));
+        }
         let agreed: HashSet<usize> = forever.iter().flat_map(|(_, files)| files).copied().collect();
-        let (title, agree) = if agreed.is_empty() {
-            (count_text("run-trash-title", steps.len(), cx), t(cx, "run-trash-agree"))
-        } else {
-            (t(cx, "run-forever-title"), count_text("run-forever-agree", agreed.len(), cx))
+        let (title, agree) = match (agreed.len(), transfers) {
+            (0, 0) => (count_text("run-trash-title", steps.len(), cx), t(cx, "run-trash-agree")),
+            (0, _) => (t(cx, "run-title"), t(cx, "run-agree")),
+            (forever, 0) => (t(cx, "run-forever-title"), count_text("run-forever-agree", forever, cx)),
+            (forever, _) => (t(cx, "run-forever-title"), count_text("run-forever-agree-all", forever, cx)),
         };
         let this = cx.entity();
         confirm(title, text, agree, !agreed.is_empty(), window, cx, move |cx| {
@@ -157,7 +183,7 @@ impl DryRunPage {
         self.done = deletion.run().map(|run| Arc::new(run.logged()));
         self.spent |= std::mem::take(&mut self.started) && self.done.is_some();
         let summary = self.done.as_ref().map(|done| done.summary()).unwrap_or_default();
-        self.only_left = summary.left.files > 0;
+        self.only_left = summary.failed() > 0;
         cx.notify();
         if refused && !self.asked && summary.open.files == 0 {
             self.ask_forever(window, cx);
@@ -203,26 +229,41 @@ impl DryRunPage {
         if forever.files > 0 {
             totals.insert(0, figure("plan-forever", forever.files, format::size(forever.bytes, cx), cx));
         }
+        for (kind, id) in [(Kind::Copy, "plan-copy"), (Kind::Move, "plan-move")] {
+            let total: Total = Side::BOTH.into_iter().map(|side| plan.transferred(side, kind)).sum();
+            if total.files > 0 {
+                totals.push(figure(id, total.files, format::size(total.bytes, cx), cx));
+            }
+        }
         totals.push(figure("plan-untouched", untouched, count_text("plan-open", open, cx), cx));
 
-        let deleted = plan.deletions().len();
+        let (deleted, transferred) = (plan.deletions().len(), plan.transfers().len());
+        let planned = deleted + transferred;
+        // The last one of its kind can be gone since.
+        if transferred == 0 && self.show == Show::Transferred {
+            self.show = Show::All;
+        }
         let (first, count) = match self.show {
-            Show::All => (0, deleted + untouched),
+            Show::All => (0, planned + untouched),
             Show::Deleted => (0, deleted),
-            Show::Untouched => (deleted, untouched),
+            Show::Transferred => (deleted, transferred),
+            Show::Untouched => (planned, untouched),
         };
-        let filters = [
-            ("show-all", "plan-show-all", Show::All, deleted + untouched),
+        let mut filters = vec![
+            ("show-all", "plan-show-all", Show::All, planned + untouched),
             ("show-deleted", "plan-show-deleted", Show::Deleted, deleted),
             ("show-untouched", "plan-show-untouched", Show::Untouched, untouched),
         ];
+        if transferred > 0 {
+            filters.insert(2, ("show-transferred", "plan-show-transferred", Show::Transferred, transferred));
+        }
         let filters = self.render_filters(filters, cx);
-        let has_trash = Side::BOTH.map(|side| plan.deleted(side).files > 0 && has_trash(&order, side));
+        let has_trash = Side::BOTH.map(|side| has_trash(&order, side));
         let rows = {
             let plan = plan.clone();
             move |i, cx: &App| plan_row(&plan, has_trash, first + i, cx)
         };
-        let list = if deleted + untouched == 0 {
+        let list = if planned + untouched == 0 {
             div().flex_1().text_color(theme.muted_foreground).child(t(cx, "plan-nothing")).into_any_element()
         } else {
             file_list::render(t(cx, "plan-column-what"), count, two, &self.scroll, cx, rows)
@@ -251,9 +292,9 @@ impl DryRunPage {
                             .outline()
                             .icon(IconName::Save)
                             .label(t(cx, "plan-save"))
-                            .disabled(deleted + untouched == 0)
+                            .disabled(planned + untouched == 0)
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                let rows = (0..deleted + untouched).filter_map(|i| plan_row(&plan, has_trash, i, cx));
+                                let rows = (0..planned + untouched).filter_map(|i| plan_row(&plan, has_trash, i, cx));
                                 let table = file_list::table(t(cx, "plan-column-what"), rows.collect(), two, cx);
                                 export::save(t(cx, "plan-file-name"), table, cx);
                             })),
@@ -262,15 +303,15 @@ impl DryRunPage {
                         Button::new("plan-run")
                             .primary()
                             .label(t(cx, "plan-run"))
-                            .disabled(deleted == 0)
+                            .disabled(planned == 0)
                             .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
                     ),
             )
             .into_any_element()
     }
 
-    fn render_filters(&self, filters: [(&'static str, &str, Show, usize); 3], cx: &mut Context<Self>) -> AnyElement {
-        let shows = filters.map(|(id, _, show, _)| (id, show));
+    fn render_filters(&self, filters: Vec<(&'static str, &str, Show, usize)>, cx: &mut Context<Self>) -> AnyElement {
+        let shows: Vec<_> = filters.iter().map(|&(id, _, show, _)| (id, show)).collect();
         let filters = filters.into_iter().map(|(id, key, show, count)| Filter {
             id,
             label: count_text(key, count, cx),
@@ -289,7 +330,7 @@ impl DryRunPage {
         })
     }
 
-    /// While files are deleted.
+    /// While files are changed.
     fn render_working(&self, cx: &mut Context<Self>) -> AnyElement {
         let deletion = self.deletion.read(cx);
         let stopping = deletion.is_stopping();
@@ -301,7 +342,8 @@ impl DryRunPage {
         let done = all - open;
         let text =
             t_args(cx, "run-progress", &[("done", &format::number(done, cx)), ("total", &format::number(all, cx))]);
-        let left = (summary.left.files > 0).then(|| count_text("run-left-so-far", summary.left.files, cx));
+        let failed = summary.failed();
+        let left = (failed > 0).then(|| count_text("run-left-so-far", failed, cx));
         let title = t(cx, if stopping { "run-stopping" } else { "run-working" });
         self.frame(cx)
             .child(div().text_xl().font_weight(FontWeight::BOLD).child(title.clone()))
@@ -326,7 +368,7 @@ impl DryRunPage {
             .into_any_element()
     }
 
-    /// After files were deleted, or could not be.
+    /// After files were changed, or could not be.
     fn render_ended(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let deletion = self.deletion.read(cx);
         let error = deletion.problem().cloned().map(|error| problem("run-problem", error, cx));
@@ -413,16 +455,16 @@ fn has_trash(order: &Order, side: Side) -> bool {
 }
 
 /// Whether a file belongs to others.
-fn is_shared(order: &Order, step: &Step) -> bool {
+fn is_shared(order: &Order, step: &Planned) -> bool {
     order.search.storage(step.file().side).is_some_and(|storage| storage.shared(&step.file().entry))
 }
 
 /// The positions of the steps for which this is true.
-fn concerned(steps: &[Step], is: impl Fn(usize, &Step) -> bool) -> Vec<usize> {
-    steps.iter().enumerate().filter(|(i, step)| is(*i, step)).map(|(i, _)| i).collect()
+fn concerned(steps: &[Planned], is: impl Fn(&Planned) -> bool) -> Vec<usize> {
+    steps.iter().enumerate().filter(|(_, step)| is(step)).map(|(i, _)| i).collect()
 }
 
-fn total(steps: &[Step], files: &[usize]) -> Total {
+fn total(steps: &[Planned], files: &[usize]) -> Total {
     files.iter().map(|&i| steps[i].file().entry.size).collect()
 }
 
@@ -451,7 +493,7 @@ pub(super) fn retention(scope: &Scope, side: Side, cx: &App) -> Option<SharedStr
     Some(t(cx, key))
 }
 
-/// Asks before files are deleted. Enter alone does not agree, because "Cancel" has
+/// Asks before files are changed. Enter alone does not agree, because "Cancel" has
 /// the focus.
 fn confirm(
     title: SharedString,
@@ -509,7 +551,8 @@ pub(super) fn footer(cx: &App) -> gpui_kit::Div {
     div().flex().flex_wrap().justify_between().gap_3().pt_4().border_t_1().border_color(cx.theme().border)
 }
 
-/// A line of the plan: first what goes, then what stays as it is.
+/// A line of the plan: first what goes, then what is transferred, then what stays
+/// as it is.
 fn plan_row(plan: &Plan, has_trash: [bool; 2], i: usize, cx: &App) -> Option<Row> {
     let steps = plan.deletions();
     if let Some(step) = steps.get(i) {
@@ -525,7 +568,27 @@ fn plan_row(plan: &Plan, has_trash: [bool; 2], i: usize, cx: &App) -> Option<Row
             why: by(step.by(), cx),
         });
     }
-    let (first, count, why) = match plan.untouched().get(i - steps.len())? {
+    let i = i - steps.len();
+    if let Some(transfer) = plan.transfers().get(i) {
+        let file = transfer.file();
+        // The original of a move has to go, too.
+        let forever = transfer.kind() == Kind::Move && !has_trash[usize::from(file.side == Side::Target)];
+        let what = if transfer.kind() == Kind::Copy { "plan-what-copy" } else { "plan-what-move" };
+        let mut why = missing_text(file.side, &file.entry.path, transfer.to(), cx);
+        if forever {
+            why = format!("{why}. {}", t(cx, "plan-why-move-forever")).into();
+        }
+        return Some(Row {
+            what: t(cx, what),
+            tone: if forever { Tone::Alarming } else { Tone::Plain },
+            side: file.side,
+            path: file.entry.path.clone(),
+            size: Some(file.entry.size),
+            stays: Stays::Copies { side: file.side.other(), path: transfer.to().to_owned(), more: 0 },
+            why,
+        });
+    }
+    let (first, count, why) = match plan.untouched().get(i - plan.transfers().len())? {
         Untouched::Open(files) => (files.first()?, files.len(), "plan-why-open"),
         Untouched::SameFile(files) => (files.first()?, files.len(), "plan-why-same-file"),
         Untouched::Unconfirmed(files) => (files.first()?, files.len(), "plan-why-unconfirmed"),

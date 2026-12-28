@@ -249,7 +249,7 @@ impl Folder {
     fn create(&self, new: &NewFile, content: &Content, stop: Stop<'_>) -> Result<FileEntry> {
         // An unplugged drive can leave an empty folder behind, on another one.
         if drive(&self.root)? != self.drive {
-            return Err(Error::Offline("the drive went away".into()));
+            return Err(Error::Away);
         }
         let folder = self.folder_for(names::parent(&new.path))?;
         let name = names::name(&new.path);

@@ -10,16 +10,25 @@ otherwise for each file. What could not be checked is listed with the reason. If
 you want OneDrive files compared byte by byte, Unikat first says how much it has
 to download. Rule sets can be saved and reused.
 
+With two places, Unikat also compares their folders. Folders belong together if
+they have the same path or about half of their files in common; for any other
+folder, *Find in the target* or *Find in the source* looks for its files on the
+other side, whatever the folder is called there. Unikat shows which folder has
+more files and lists those the other one lacks. You choose which of them are
+copied or moved, in both directions. Copies keep their date and never replace a
+file: if the name is taken, the copy gets a number. Moving means copying,
+checking the copy, and only then deleting the original. What a place cannot take
+whole, such as Live Photos whose video would be lost, stays where it is.
+
 The dry run lists what would happen to which file, and why. Only after that and
-one more question Unikat deletes. Right before each file it checks that the file
-and a copy that stays are both there and unchanged; if not, the file stays, and
-Unikat says why. Files go to the trash. Where there is none, or a file does not
+one more question Unikat changes anything. Right before deleting a file it checks
+that the file and a copy that stays are both there and unchanged; if not, the
+file stays, and Unikat says why. Files go to the trash. Where there is none, or a file does not
 fit, Unikat names the place, the number and the size, and deletes for good only
 if you agree. Each run has a log under *Logs*. If Unikat was interrupted, it
 says there what was done and can go on with the rest.
 
-Comparing folders, copying and moving, and judging pictures side by side are
-still missing.
+Judging pictures side by side is still missing.
 
 Planned for version 1, on Windows, macOS and Linux, in German and English:
 
@@ -198,9 +207,9 @@ access to them is only in the keychain of the system: Keychain on macOS,
 Credential Manager on Windows, and on Linux the Secret Service, such as GNOME
 Keyring or KWallet.
 
-`runs` has a file for each time files were deleted: where the search was, its
-rules, and the path and fate of every file. They stay until you delete them and
-never leave your computer.
+`runs` has a file for each time files were deleted, copied or moved: where the
+search was, its rules, and the path and fate of every file. They stay until you
+delete them and never leave your computer.
 
 In `logs` is what helps with errors. There is one file per day, and seven are kept. Passwords and tokens are
 filtered out of every line. A crash is also written as a report to
