@@ -112,6 +112,7 @@ impl SignIn {
         let unknown = Session::new(
             app.clone(),
             self.onedrive.http.clone(),
+            self.onedrive.uploads.clone(),
             self.onedrive.secrets.clone(),
             self.onedrive.patience,
             AccountId(String::new()),

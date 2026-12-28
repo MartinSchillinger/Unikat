@@ -24,6 +24,25 @@ pub fn name(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
+/// A path below a folder, which can be the top.
+pub fn join(folder: &str, name: &str) -> String {
+    if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
+}
+
+/// The same path with a number, for when the name is taken: `a.jpg` becomes
+/// `a (2).jpg`. The number 1 is the path as it is.
+pub fn numbered(path: &str, number: usize) -> String {
+    if number < 2 {
+        return path.to_owned();
+    }
+    let start = path.len() - name(path).len();
+    match name(path).rsplit_once('.') {
+        // A name such as `.profile` has no ending.
+        Some((stem, ending)) if !stem.is_empty() => format!("{}{stem} ({number}).{ending}", &path[..start]),
+        _ => format!("{path} ({number})"),
+    }
+}
+
 /// Whether `path` is `folder` or lies below it, both as [`key`]s. Everything
 /// lies below the top, which is empty.
 pub fn is_within(path: &str, folder: &str) -> bool {
@@ -66,6 +85,19 @@ mod tests {
     fn a_path_is_split_at_the_last_folder() {
         assert_eq!((parent("2024/Harz/a.jpg"), name("2024/Harz/a.jpg")), ("2024/Harz", "a.jpg"));
         assert_eq!((parent("a.jpg"), name("a.jpg")), ("", "a.jpg"));
+    }
+
+    #[test]
+    fn a_number_goes_in_front_of_the_ending() {
+        for (path, second) in [
+            ("2024/a.b.jpg", "2024/a.b (2).jpg"),
+            ("a.jpg", "a (2).jpg"),
+            ("v1.0/README", "v1.0/README (2)"),
+            ("x/.profile", "x/.profile (2)"),
+        ] {
+            assert_eq!((numbered(path, 1).as_str(), numbered(path, 2).as_str()), (path, second));
+        }
+        assert_eq!((join("", "a"), join("x/y", "a")), ("a".into(), "x/y/a".into()));
     }
 
     #[test]

@@ -17,12 +17,14 @@
 mod folders;
 mod judging;
 mod plan;
+mod transfers;
 
 pub use folders::{FolderHit, FolderPair, FolderSide};
 pub use judging::{Choice, Judging, Verdict};
-pub use plan::{Deletion, Plan, Total, Untouched};
+pub use plan::{Deletion, Plan, Step, Total, Transfer, Untouched};
+pub use transfers::Kind;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::StreamExt;
@@ -36,6 +38,7 @@ use crate::rules::{OneDriveCheck, RuleSet};
 use crate::storage::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Reason, Storage, Unchecked};
 use crate::{Error, Result};
 use folders::FolderIndex;
+use transfers::{Known, Mark};
 
 /// How many files are read at the same time.
 const AT_ONCE: usize = 4;
@@ -65,7 +68,8 @@ pub struct Search {
     /// One place, or the source and the target.
     locations: Vec<Location>,
     rules: RuleSet,
-    synced: bool,
+    /// How far the two places are the same files, if they are.
+    overlap: Option<Overlap>,
 }
 
 impl Search {
@@ -89,12 +93,12 @@ impl Search {
             locations.push(Location { storage: open(place.clone()).await?, place });
         }
         let synced = resolved_synced(synced).await?;
-        let synced = match &locations[..] {
+        let overlap = match &locations[..] {
             // Overlapping folders are told apart file by file, by identity.
-            [source, target] => overlap(&source.place, &target.place, &synced) == Some(Overlap::Synced),
-            _ => false,
+            [source, target] => overlap(&source.place, &target.place, &synced),
+            _ => None,
         };
-        Ok(Self { locations, rules, synced })
+        Ok(Self { locations, rules, overlap })
     }
 
     /// Lists and compares the files. Dropping the future cancels the search.
@@ -102,16 +106,21 @@ impl Search {
         let mut comparison = Comparison {
             rules: self.rules.clone(),
             two: self.locations.len() == 2,
-            synced: self.synced,
+            synced: self.is_synced(),
+            apart: self.locations.len() == 2 && self.overlap.is_none(),
             online: Side::BOTH.map(|side| self.at(side).is_some_and(|location| location.place.is_online())),
             confirmed: false,
             files: Vec::new(),
             duplicates: Vec::new(),
+            positions: HashMap::new(),
             unchecked: Vec::new(),
             incomplete: Vec::new(),
             unknown_exclusions: Vec::new(),
             contents: 0,
             folders: FolderIndex::default(),
+            known: Default::default(),
+            marks: BTreeMap::new(),
+            assigned: Default::default(),
         };
         // What cannot be confirmed by bytes, since it is not online, was read
         // already.
@@ -172,7 +181,7 @@ impl Search {
     /// Whether one place is synchronized with the other, so that nothing can
     /// be deleted at all.
     pub fn is_synced(&self) -> bool {
-        self.synced
+        self.overlap == Some(Overlap::Synced)
     }
 
     fn at(&self, side: Side) -> Option<&Location> {
@@ -353,17 +362,27 @@ pub struct Comparison {
     rules: RuleSet,
     two: bool,
     synced: bool,
+    /// Whether there are two places that have no file in common.
+    apart: bool,
     /// By side, source first.
     online: [bool; 2],
     confirmed: bool,
     files: Vec<File>,
     duplicates: Vec<Duplicate>,
+    /// The position of a content in `duplicates`.
+    positions: HashMap<usize, usize>,
     unchecked: Vec<(Side, Unchecked)>,
     incomplete: Vec<(Side, Error)>,
     unknown_exclusions: Vec<String>,
     /// How many contents there are, for the number of the next one.
     contents: usize,
     folders: FolderIndex,
+    /// Every name that was found, by side, also of what the rules leave out.
+    known: [Known; 2],
+    /// What the user wants to be transferred.
+    marks: BTreeMap<FileId, Mark>,
+    /// The counterparts the user gave to folders, by side and path.
+    assigned: [BTreeMap<String, String>; 2],
 }
 
 impl Comparison {
@@ -475,6 +494,10 @@ impl Comparison {
     fn add(&mut self, side: Side, found: Vec<Found>, left_out: &mut HashSet<String>) {
         let excluded = Folders::new(&self.rules.excluded);
         for item in found {
+            self.known[side_index(side)].add(match &item {
+                Found::File(entry) => &entry.path,
+                Found::Unchecked(unchecked) => &unchecked.path,
+            });
             match item {
                 Found::File(entry) if excluded.contain(&entry.path) => {
                     left_out.insert(names::key(names::parent(&entry.path)));
@@ -564,7 +587,8 @@ impl Comparison {
         let mut groups: Vec<Vec<FileId>> = Vec::new();
         let mut positions = HashMap::new();
         for i in self.repeated() {
-            let position = *positions.entry(self.files[i].content).or_insert_with(|| {
+            let Some(content) = self.files[i].content else { continue };
+            let position = *positions.entry(content).or_insert_with(|| {
                 groups.push(Vec::new());
                 groups.len() - 1
             });
@@ -578,6 +602,7 @@ impl Comparison {
                 copies,
             })
             .collect();
+        self.positions = positions;
         self.folders = FolderIndex::new(&self.files, &self.unchecked, &self.incomplete);
     }
 

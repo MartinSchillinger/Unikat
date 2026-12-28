@@ -1,8 +1,8 @@
 //! The log of a [`Run`](super::Run), a file of its own in the folder `runs`.
 //!
 //! Every line is JSON. The first one is the [`Head`], then come the files that
-//! are to go, together with those that stay, and then one line for everything
-//! that happens. The lines only ever get more, so a crash can cost no more
+//! are to go, together with those that stay, then those that are to be
+//! transferred, and then one line for everything that happens. The lines only ever get more, so a crash can cost no more
 //! than the last one, and that is one Unikat did not act on yet.
 //!
 //! While a run works, its log is locked. That tells a run of another Unikat
@@ -18,9 +18,10 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Outcome, State, Summary, Way};
-use crate::compare::{By, Deletion, Located};
+use crate::compare::{By, Deletion, Located, Step, Transfer};
 use crate::place::Scope;
 use crate::rules::RuleSet;
+use crate::storage::FileEntry;
 use crate::{Error, Result};
 
 /// The folder for the logs, in Unikat's data folder.
@@ -38,7 +39,7 @@ pub struct Head {
     pub scope: Scope,
     /// The rules as they were then.
     pub rules: RuleSet,
-    /// How many files are to go.
+    /// How many files are to go or to be transferred.
     pub steps: usize,
 }
 
@@ -50,7 +51,15 @@ struct Content {
     goes: Vec<Located>,
 }
 
-/// What happens in a run. A `file` is its position among those that go.
+/// A line of the plan.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Line {
+    Content(Content),
+    Transfer(Transfer),
+}
+
+/// What happens in a run. A `file` is its position in the plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
@@ -62,6 +71,19 @@ pub enum Event {
     Begin {
         file: usize,
         way: Way,
+    },
+    /// The file is about to be copied.
+    Copy {
+        file: usize,
+    },
+    /// This is the copy of a file that is moved. Now the original can go.
+    Copied {
+        file: usize,
+        copy: FileEntry,
+    },
+    /// The user stopped the run before the copy was there.
+    CalledOff {
+        file: usize,
     },
     End {
         file: usize,
@@ -76,6 +98,26 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// Changes the state of the file this is about, and says which one it is.
+    /// Does nothing if there is no such file.
+    pub(super) fn apply(self, states: &mut [State]) -> Option<usize> {
+        let (i, state) = match self {
+            Event::Agreed { .. } | Event::Rest { .. } => return None,
+            Event::Begin { file, way } => {
+                let copy = states.get(file)?.copy().cloned();
+                (file, copy.map_or(State::Begun(way), |copy| State::Removing { copy, way }))
+            }
+            Event::Copy { file } => (file, State::Copying),
+            Event::Copied { file, copy } => (file, State::Copied(copy)),
+            Event::CalledOff { file } => (file, State::Open),
+            Event::End { file, outcome } => (file, State::Done(outcome)),
+        };
+        *states.get_mut(i)? = state;
+        Some(i)
+    }
+}
+
 /// A log that is written to.
 #[derive(Debug)]
 pub struct Log {
@@ -86,7 +128,7 @@ pub struct Log {
 impl Log {
     /// Starts a log with everything that is to be done. It appears in the
     /// folder only once it is complete.
-    pub(super) fn create(folder: &Path, head: &Head, steps: &[Deletion]) -> Result<Self> {
+    pub(super) fn create(folder: &Path, head: &Head, steps: &[Step]) -> Result<Self> {
         fs::create_dir_all(folder).map_err(|error| Error::Log(error.to_string()))?;
         // Two Unikats may start one in the same moment.
         let name = format!("{}-{}", head.started.strftime("%Y-%m-%dT%H-%M-%S-%3f"), std::process::id());
@@ -164,12 +206,23 @@ impl Log {
     }
 }
 
-fn write_plan(path: &Path, head: &Head, steps: &[Deletion]) -> io::Result<()> {
+fn write_plan(path: &Path, head: &Head, steps: &[Step]) -> io::Result<()> {
     let mut file = BufWriter::new(File::create(path)?);
     write_line(&mut file, head)?;
-    for same in steps.chunk_by(|a, b| Arc::ptr_eq(&a.stays, &b.stays) && a.by == b.by) {
-        let goes = same.iter().map(|step| step.file.clone()).collect();
-        write_line(&mut file, &Content { stays: same[0].stays.to_vec(), by: same[0].by, goes })?;
+    let is_same = |a: &Step, b: &Step| match (a, b) {
+        (Step::Delete(a), Step::Delete(b)) => Arc::ptr_eq(&a.stays, &b.stays) && a.by == b.by,
+        _ => false,
+    };
+    for same in steps.chunk_by(is_same) {
+        let line = match &same[0] {
+            Step::Delete(deletion) => Line::Content(Content {
+                stays: deletion.stays.to_vec(),
+                by: deletion.by,
+                goes: same.iter().map(|step| step.file().clone()).collect(),
+            }),
+            Step::Transfer(transfer) => Line::Transfer(transfer.clone()),
+        };
+        write_line(&mut file, &line)?;
     }
     file.into_inner().map_err(io::IntoInnerError::into_error)?.sync_all()
 }
@@ -201,7 +254,7 @@ fn end_of_last_line(file: &mut File, length: u64) -> io::Result<u64> {
 pub struct Logged {
     pub path: PathBuf,
     pub head: Head,
-    pub steps: Vec<Deletion>,
+    pub steps: Vec<Step>,
     /// How far each file was.
     pub states: Vec<State>,
     /// When the run ended; `None` if it was interrupted.
@@ -232,32 +285,33 @@ pub fn read(path: &Path) -> Result<Logged> {
     let head: Head = serde_json::from_slice(&head).map_err(|error| damaged(error.to_string()))?;
     let mut steps = Vec::new();
     while steps.len() < head.steps {
-        let content = next()?.ok_or_else(|| damaged("the list of files is not complete".into()))?;
-        let Content { stays, by, goes } =
-            serde_json::from_slice(&content).map_err(|error| damaged(error.to_string()))?;
+        let line = next()?.ok_or_else(|| damaged("the list of files is not complete".into()))?;
+        let line = serde_json::from_slice(&line).map_err(|error| damaged(error.to_string()))?;
+        let Content { stays, by, goes } = match line {
+            Line::Content(content) => content,
+            Line::Transfer(transfer) => {
+                steps.push(Step::Transfer(transfer));
+                continue;
+            }
+        };
         if stays.is_empty() || goes.is_empty() {
             return Err(damaged("a content without copies".into()));
         }
         let stays: Arc<[Located]> = stays.into();
-        steps.extend(goes.into_iter().map(|file| Deletion { file, stays: stays.clone(), by }));
+        steps.extend(goes.into_iter().map(|file| Step::Delete(Deletion { file, stays: stays.clone(), by })));
     }
     let mut states = vec![State::Open; steps.len()];
     let (mut ended, mut error) = (None, None);
     while let Some(event) = next()? {
         let event = serde_json::from_slice(&event).map_err(|error| damaged(error.to_string()))?;
-        let change = match event {
-            Event::Rest { at, error: why, .. } => {
-                (ended, error) = (Some(at), why);
-                continue;
-            }
-            Event::Agreed { .. } => None,
-            Event::Begin { file, way } => Some((file, State::Begun(way))),
-            Event::End { file, outcome } => Some((file, State::Done(outcome))),
-        };
         // Whatever comes after the end belongs to a run that went on.
         (ended, error) = (None, None);
-        if let Some((file, state)) = change {
-            *states.get_mut(file).ok_or_else(|| damaged("an unknown file".into()))? = state;
+        match event {
+            Event::Rest { at, error: why, .. } => (ended, error) = (Some(at), why),
+            Event::Agreed { .. } => {}
+            event => {
+                event.apply(&mut states).ok_or_else(|| damaged("an unknown file".into()))?;
+            }
         }
     }
     Ok(Logged { path: path.to_owned(), head, steps, states, ended, error })

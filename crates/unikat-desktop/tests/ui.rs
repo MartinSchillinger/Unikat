@@ -27,6 +27,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 mod dry_run;
 #[path = "ui/duplicates.rs"]
 mod duplicates;
+#[path = "ui/folders.rs"]
+mod folders;
 #[path = "ui/judge.rs"]
 mod judge;
 #[path = "ui/rules.rs"]
@@ -227,7 +229,9 @@ fn every_page_is_accessible(cx: &mut TestAppContext) {
     window.click(cx, "nav-rules");
     window.click(cx, "rules-new"); // the form stays open
     window.click(cx, "new-search");
-    for page in ["step-setup", "step-duplicates", "step-dry-run", "nav-logs", "nav-rules", "nav-settings"] {
+    for page in
+        ["step-setup", "step-duplicates", "step-folders", "step-dry-run", "nav-logs", "nav-rules", "nav-settings"]
+    {
         window.click(cx, page);
         window.assert_accessible(cx, page);
     }

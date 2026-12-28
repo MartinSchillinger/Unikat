@@ -19,6 +19,24 @@ pub enum Error {
     #[error("{0} cannot go to a trash")]
     NoTrash(String),
 
+    /// The drive a folder was on is not there any more, although the folder is.
+    #[error("the drive went away")]
+    Away,
+
+    /// Another file has the name of one that was to be created. It was left
+    /// alone.
+    #[error("there already is a file {0}")]
+    Taken(String),
+
+    /// The place has no room for a new file.
+    #[error("there is no space left for {0}")]
+    Full(String),
+
+    /// The storage changed a new file when it took it in. SharePoint does so
+    /// with some Office documents. The copy is there, but it is no copy.
+    #[error("{0} was changed when it was stored")]
+    Altered(String),
+
     /// The storage hands out something else than what it says it has. OneDrive
     /// does so for Live Photos, whose video part is missing in a download.
     #[error("{0} is not handed out as it is stored")]

@@ -1,7 +1,7 @@
 //! The dry run, deleting, and the logs. Whatever is really deleted here is in
 //! the memory, so that nothing gets into the trash of this computer.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
@@ -11,7 +11,7 @@ use unikat_core::place::{AccountId, Place, Scope};
 use unikat_core::rules::{DeleteIn, RuleSet};
 use unikat_core::run::{Outcome, Run, State, Way, Why, log};
 use unikat_core::storage::memory::MemoryStorage;
-use unikat_core::storage::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Storage};
+use unikat_core::storage::{Checksum, ChecksumKind, Content, FileEntry, FileIdentity, Found, NewFile, Storage};
 use unikat_core::{Error, Result};
 use unikat_desktop::deletion;
 use unikat_desktop::main_window::Search;
@@ -71,12 +71,18 @@ impl Storage for Files {
     fn delete_forever<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
         self.memory.delete_forever(file)
     }
+    fn content<'a>(&'a self, file: &'a FileEntry, folder: &'a Path) -> BoxFuture<'a, Result<Content>> {
+        self.memory.content(file, folder)
+    }
+    fn create<'a>(&'a self, new: &'a NewFile, content: &'a Content) -> BoxFuture<'a, Result<FileEntry>> {
+        self.memory.create(new, content)
+    }
     fn shared(&self, file: &FileEntry) -> bool {
         file.path.ends_with("c.jpg")
     }
 }
 
-fn rules() -> RuleSet {
+pub(super) fn rules() -> RuleSet {
     RuleSet { delete_in: DeleteIn::Source, ..RuleSet::new("Fotos") }
 }
 
@@ -94,6 +100,20 @@ fn show_found_by(
     rules: RuleSet,
 ) {
     let target = Files::new(MemoryStorage::default(), &[], ALL);
+    show_result(window, cx, source.clone(), target, online, rules);
+    window.click(cx, "step-dry-run");
+}
+
+/// Shows what a search finds in these two places. Without `online`, they count
+/// as the folders `Handy` and `Archiv`.
+pub(super) fn show_result(
+    window: &TestWindow,
+    cx: &mut TestAppContext,
+    source: Arc<dyn Storage>,
+    target: Arc<dyn Storage>,
+    online: Option<Place>,
+    rules: RuleSet,
+) {
     let [here, there] = ["Handy", "Archiv"].map(|name| {
         let folder = window.dir.path().join(name);
         std::fs::create_dir_all(&folder).unwrap();
@@ -104,8 +124,7 @@ fn show_found_by(
     let finished = runtime.block_on(async {
         let search = compare::Search::new(&scope, rules.clone(), &[], |place| {
             let is_target = matches!(&place, Place::Local { folder } if folder.ends_with("Archiv"));
-            let storage: Arc<dyn Storage> = if is_target { target.clone() } else { source.clone() };
-            std::future::ready(Ok(storage))
+            std::future::ready(Ok(if is_target { target.clone() } else { source.clone() }))
         });
         let search = Arc::new(search.await.unwrap());
         let comparison = search.run(&|_| {}).await;
@@ -115,23 +134,22 @@ fn show_found_by(
         let run = cx.new(|_| SearchRun::over(Search { scope, rules }, finished));
         window.main.update(cx, |main, cx| main.open_search(run, window_, cx));
     });
-    window.click(cx, "step-dry-run");
 }
 
 fn is_busy(window: &TestWindow, cx: &mut TestAppContext) -> bool {
     cx.update(|cx| window.main.read(cx).deletion().read(cx).is_busy())
 }
 
-fn wait_for_the_end(window: &TestWindow, cx: &mut TestAppContext) {
+pub(super) fn wait_for_the_end(window: &TestWindow, cx: &mut TestAppContext) {
     wait_until(cx, |cx| !is_busy(window, cx));
 }
 
 /// What the question that is open says.
-fn question(window: &TestWindow, cx: &mut TestAppContext) -> String {
+pub(super) fn question(window: &TestWindow, cx: &mut TestAppContext) -> String {
     window.label(cx, "question")
 }
 
-fn asks(window: &TestWindow, cx: &mut TestAppContext, title: &str) -> bool {
+pub(super) fn asks(window: &TestWindow, cx: &mut TestAppContext, title: &str) -> bool {
     window.update(cx, |window, _| window.within("dialog").try_find_by_label(title).is_some())
 }
 
@@ -143,7 +161,7 @@ fn show_dry_run(window: &TestWindow, cx: &mut TestAppContext) {
     cx.update(|cx| window.main.update(cx, |main, cx| main.show(Page::Search(Step::DryRun), cx)));
 }
 
-fn logs(window: &TestWindow) -> Vec<log::Logged> {
+pub(super) fn logs(window: &TestWindow) -> Vec<log::Logged> {
     let list = log::list(&window.dir.path().join(log::FOLDER)).unwrap();
     assert!(list.unreadable.is_empty());
     list.entries.iter().map(|entry| log::read(&entry.path).unwrap()).collect()
@@ -244,7 +262,7 @@ fn files_go_to_the_trash_after_a_question_that_names_them(cx: &mut TestAppContex
     window.click(cx, "nav-logs");
     wait_until(cx, |cx| shows(&window, cx, "log-0"));
     let entry = label(&window, cx, "log-0");
-    assert!(entry.ends_with("2 gelöscht, 1 nicht gelöscht"), "{entry}");
+    assert!(entry.ends_with("2 gelöscht, 1 nicht erledigt"), "{entry}");
     window.assert_accessible(cx, "the list of logs");
     click(&window, cx, "log-0");
     wait_until(cx, |cx| window.shows(cx, "log-result"));
@@ -396,7 +414,7 @@ fn updates_and_deleting_wait_for_each_other(cx: &mut TestAppContext) {
     window.click(cx, "plan-run");
     window.answer(cx, "In den Papierkorb legen");
     assert!(is_busy(&window, cx));
-    assert_eq!(window.label(cx, "update-bar"), "Das Update wartet, bis Unikat mit dem Löschen fertig ist.");
+    assert_eq!(window.label(cx, "update-bar"), "Das Update wartet, bis Unikat mit deinen Dateien fertig ist.");
     window.click(cx, "update-install");
     assert_eq!(window.activity(cx), Activity::Idle);
     source.turns.add_permits(ALL);
@@ -475,7 +493,7 @@ fn nothing_is_deleted_if_the_log_cannot_be_written(cx: &mut TestAppContext) {
     window.click(cx, "plan-run");
     window.answer(cx, "In den Papierkorb legen");
     wait_for_the_end(&window, cx);
-    assert!(window.label(cx, "run-problem").contains("Ohne Protokoll löscht Unikat nichts."));
+    assert!(window.label(cx, "run-problem").contains("Ohne Protokoll ändert Unikat nichts."));
     assert_eq!(source.memory.paths().len(), 3);
     window.assert_accessible(cx, "a run that did not start");
     window.click(cx, "run-back");
@@ -490,7 +508,7 @@ fn a_run_that_is_still_prepared_ends_at_once(cx: &mut TestAppContext) {
     cx.update(|cx| deletion.update(cx, |deletion, cx| deletion.resume(std::future::pending(), cx)));
     show_dry_run(&window, cx);
     assert!(is_busy(&window, cx));
-    assert_eq!(window.label(cx, "run-status"), "Unikat bereitet das Löschen vor …");
+    assert_eq!(window.label(cx, "run-status"), "Unikat bereitet alles vor …");
     window.press(cx, primary("cmd-w", "ctrl-w"));
     window.answer(cx, "Anhalten und beenden");
     assert!(cx.windows().is_empty());

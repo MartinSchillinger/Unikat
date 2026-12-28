@@ -6,8 +6,9 @@ use crate::place::AccountId;
 use crate::rules::DeleteIn;
 use crate::storage::local::LocalStorage;
 use crate::storage::memory::MemoryStorage;
-use crate::storage::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found};
+use crate::storage::{Checksum, ChecksumKind, Content, FileEntry, FileIdentity, Found, NewFile};
 use futures_util::future::BoxFuture;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
 /// Two places in memory, both with the same pictures, of which those in the
@@ -129,6 +130,12 @@ impl<F: Fn(&FileEntry) -> BoxFuture<'static, Result<()>> + Send + Sync> Storage 
     }
     fn delete_forever<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
         self.storage.delete_forever(file)
+    }
+    fn content<'a>(&'a self, file: &'a FileEntry, folder: &'a Path) -> BoxFuture<'a, Result<Content>> {
+        self.storage.content(file, folder)
+    }
+    fn create<'a>(&'a self, new: &'a NewFile, content: &'a Content) -> BoxFuture<'a, Result<FileEntry>> {
+        self.storage.create(new, content)
     }
 }
 
@@ -296,12 +303,18 @@ async fn crash(places: &Places) -> PathBuf {
         })
     };
     let run = places.run_with(source).await;
+    // Both go at the same time. The first one has to come to its end, or its
+    // line is still being written and keeps the log locked.
+    let done = Notify::new();
+    let report = |i: usize| {
+        if matches!(run.states()[i], State::Done(_)) {
+            done.notify_one();
+        }
+    };
     tokio::select! {
-        _ = run.work(HashSet::new(), &|_| {}) => unreachable!("it is stuck"),
-        () = stuck.notified() => {}
+        _ = run.work(HashSet::new(), &report) => unreachable!("it is stuck"),
+        _ = futures_util::future::join(stuck.notified(), done.notified()) => {}
     }
-    // Lets the first file come to its end.
-    let _ = tokio::time::timeout(std::time::Duration::from_millis(50), std::future::pending::<()>()).await;
     run.path().to_owned()
 }
 
@@ -463,11 +476,336 @@ async fn a_drive_that_was_unplugged_ends_the_run() {
     let search = search.await.unwrap();
     let comparison: Comparison = search.run(&|_| {}).await;
     let plan = comparison.plan();
-    assert!(plan.deletions().iter().all(|step| step.by() == By::Rule));
+    assert!(plan.deletions().iter().all(|deletion| deletion.by() == By::Rule));
     let run = Run::new(&search, scope, rules(), &plan, logs.path().to_owned()).await.unwrap();
     let away = dir.path().join("away");
     std::fs::rename(&target, &away).unwrap();
     assert!(run.work(HashSet::new(), &|_| {}).await.is_err());
     assert_eq!(outcomes(&run), [State::Open, State::Open]);
     assert_eq!(files(&source), ["a.jpg", "b.jpg"]);
+}
+
+// Copying and moving
+
+/// A place for transfers, in which something can go wrong.
+#[derive(Default)]
+struct Other {
+    storage: Arc<MemoryStorage>,
+    /// What [`Storage::create`] fails with, before it does anything.
+    refuses: Mutex<Option<Error>>,
+    /// Whether it creates the file and then never answers, as if Unikat was
+    /// ended in that moment.
+    is_stuck: AtomicBool,
+    stuck: Notify,
+}
+
+impl Storage for Other {
+    fn has_trash(&self) -> bool {
+        self.storage.has_trash()
+    }
+    fn list<'a>(&'a self, report: &'a (dyn Fn(Found) + Send + Sync)) -> BoxFuture<'a, Result<()>> {
+        self.storage.list(report)
+    }
+    fn checksum<'a>(&'a self, file: &'a FileEntry, kind: ChecksumKind) -> BoxFuture<'a, Result<Checksum>> {
+        self.storage.checksum(file, kind)
+    }
+    fn identity<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<FileIdentity>> {
+        self.storage.identity(file)
+    }
+    fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
+        self.storage.verify(file)
+    }
+    fn trash<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
+        self.storage.trash(file)
+    }
+    fn delete_forever<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
+        self.storage.delete_forever(file)
+    }
+    fn content<'a>(&'a self, file: &'a FileEntry, folder: &'a Path) -> BoxFuture<'a, Result<Content>> {
+        self.storage.content(file, folder)
+    }
+    fn create<'a>(&'a self, new: &'a NewFile, content: &'a Content) -> BoxFuture<'a, Result<FileEntry>> {
+        Box::pin(async move {
+            if let Some(error) = self.refuses.lock().unwrap().take() {
+                return Err(error);
+            }
+            let created = self.storage.create(new, content).await;
+            if self.is_stuck.load(Ordering::Relaxed) {
+                self.stuck.notify_one();
+                std::future::pending::<()>().await;
+            }
+            created
+        })
+    }
+}
+
+/// Two places of which the source has files that the target lacks.
+struct Missing {
+    source: Arc<MemoryStorage>,
+    target: Arc<Other>,
+    folder: tempfile::TempDir,
+}
+
+fn missing(source: MemoryStorage, names: &[&str]) -> Missing {
+    names.iter().for_each(|name| write(&source, name, name));
+    Missing { source: source.into(), target: Arc::default(), folder: tempfile::tempdir().unwrap() }
+}
+
+impl Missing {
+    async fn run(&self, kind: Kind) -> Run {
+        let scope = scope();
+        let search = Search::new(&scope, rules(), &[], |place| self.open(&place)).await.unwrap();
+        let mut found = search.run(&|_| {}).await;
+        let missing: Vec<_> =
+            found.folder_pairs().into_iter().filter_map(|pair| pair.source).flat_map(|side| side.missing).collect();
+        assert_eq!(found.transfer(&missing, None, Some(kind)), missing.len());
+        Run::new(&search, scope, rules(), &found.plan(), self.folder.path().to_owned()).await.unwrap()
+    }
+
+    fn open(&self, place: &Place) -> std::future::Ready<Result<Arc<dyn Storage>>> {
+        let storage: Arc<dyn Storage> = if *place == online("a") { self.source.clone() } else { self.target.clone() };
+        ready(Ok(storage))
+    }
+
+    async fn resume(&self, path: &Path) -> Run {
+        Run::resume(path.to_owned(), &[], |place| self.open(&place)).await.unwrap()
+    }
+
+    /// The paths on both sides.
+    fn paths(&self) -> (Vec<String>, Vec<String>) {
+        (self.source.paths(), self.target.storage.paths())
+    }
+
+    /// Ends a run as a crash would right after a copy got its name.
+    async fn crash_while_copying(&self, kind: Kind) -> PathBuf {
+        self.target.is_stuck.store(true, Ordering::Relaxed);
+        let run = self.run(kind).await;
+        tokio::select! {
+            _ = run.work(HashSet::new(), &|_| {}) => unreachable!("it is stuck"),
+            () = self.target.stuck.notified() => {}
+        }
+        self.target.is_stuck.store(false, Ordering::Relaxed);
+        let path = run.path().to_owned();
+        // On Windows, nobody can read the log while the run has it locked.
+        drop(run);
+        assert_eq!(log::read(&path).unwrap().states, [State::Copying]);
+        path
+    }
+}
+
+#[tokio::test]
+async fn copies_a_file_and_leaves_the_original() {
+    let places = missing(MemoryStorage::default(), &["x/a", "x/b"]);
+    let run = places.run(Kind::Copy).await;
+    assert_eq!(places.paths().1.len(), 0, "preparing changes nothing");
+    work(&run).await;
+    assert_eq!(places.paths(), (vec!["x/a".into(), "x/b".into()], vec!["x/a".into(), "x/b".into()]));
+    assert_eq!(run.summary(), Summary { copied: Total { files: 2, bytes: 6 }, ..Summary::default() });
+    let State::Done(Outcome::Copied(copy)) = &run.states()[0] else { panic!("{:?}", run.states()) };
+    assert_eq!((&copy.path[..], copy.modified), ("x/a", Timestamp::UNIX_EPOCH));
+    let logged = logged(&run);
+    assert_eq!((logged.summary(), logged.ended.is_some()), (run.summary(), true));
+}
+
+#[tokio::test]
+async fn moves_a_file_to_the_other_side_and_the_original_to_the_trash() {
+    let places = missing(MemoryStorage::default(), &["a", "b"]);
+    let run = places.run(Kind::Move).await;
+    let seen = Mutex::new(Vec::new());
+    run.work(HashSet::new(), &|i| {
+        if let Some(copy) = run.states()[i].copy() {
+            seen.lock().unwrap().push((copy.path.clone(), places.source.paths().contains(&copy.path)));
+        }
+    })
+    .await
+    .unwrap();
+    assert!(seen.into_inner().unwrap().contains(&("a".into(), true)), "the copy is there before the original goes");
+    assert_eq!(places.paths(), (vec![], vec!["a".into(), "b".into()]));
+    assert_eq!(places.source.trashed().len(), 2);
+    assert_eq!(run.summary(), Summary { moved: Total { files: 2, bytes: 2 }, ..Summary::default() });
+    logged(&run);
+}
+
+#[tokio::test]
+async fn a_name_that_was_taken_since_the_search_is_not_overwritten() {
+    let places = missing(MemoryStorage::default(), &["x/a.jpg", "x/b.jpg"]);
+    let run = places.run(Kind::Move).await;
+    write(&places.target.storage, "x/a.jpg", "another picture");
+    write(&places.target.storage, "x/a (2).jpg", "a third one");
+    // Somebody else copied it already.
+    write(&places.target.storage, "x/b.jpg", "x/b.jpg");
+    work(&run).await;
+    assert_eq!(places.paths(), (vec![], ["x/a (2).jpg", "x/a (3).jpg", "x/a.jpg", "x/b.jpg"].map(Into::into).into()));
+    let State::Done(Outcome::Moved { copy, way: Way::Trash }) = &run.states()[0] else { panic!() };
+    assert_eq!(copy.path, "x/a (3).jpg", "the log says where it is");
+}
+
+#[tokio::test]
+async fn an_original_that_changed_or_went_is_not_transferred() {
+    let places = missing(MemoryStorage::default(), &["changed", "gone"]);
+    let run = places.run(Kind::Move).await;
+    write(&places.source, "changed", "CHANGED");
+    places.source.remove("gone");
+    work(&run).await;
+    assert_eq!(outcomes(&run), [left(Why::Changed), left(Why::Gone)]);
+    assert_eq!(places.paths(), (vec!["changed".into()], vec![]));
+}
+
+/// The original goes only while its copy is there.
+#[tokio::test]
+async fn an_original_stays_if_its_copy_is_gone_or_the_same_file() {
+    for is_same in [false, true] {
+        let places = missing(MemoryStorage::default(), &["a"]);
+        let run = places.run(Kind::Move).await;
+        run.work(HashSet::new(), &|i| {
+            if matches!(run.states()[i], State::Copied(_)) {
+                if is_same {
+                    places.source.identify("a", "one");
+                    places.target.storage.identify("a", "one");
+                } else {
+                    places.target.storage.remove("a");
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let State::Done(Outcome::Stayed { why, .. }) = &run.states()[0] else { panic!("{:?}", run.states()) };
+        assert_eq!(*why, if is_same { Why::SameFile } else { Why::NoCopy });
+        assert_eq!(places.source.paths(), ["a"]);
+        assert_eq!(run.summary().stayed.files, 1);
+        logged(&run);
+    }
+}
+
+#[tokio::test]
+async fn what_cannot_be_copied_whole_stays_and_says_why() {
+    let places = missing(MemoryStorage::default(), &["a"]);
+    for (error, why) in [
+        (Error::NotWhole("a".into()), Why::NotWhole),
+        (Error::Altered("a".into()), Why::Altered("a".into())),
+        (Error::Refused("no".into()), Why::Failed("the server refused: no".into())),
+    ] {
+        *places.target.refuses.lock().unwrap() = Some(error);
+        let run = places.run(Kind::Move).await;
+        work(&run).await;
+        assert_eq!(outcomes(&run), [left(why)]);
+        assert_eq!(places.paths(), (vec!["a".into()], vec![]));
+        logged(&run);
+    }
+}
+
+#[tokio::test]
+async fn when_the_other_place_is_full_the_run_ends_and_can_go_on() {
+    let places = missing(MemoryStorage::default(), &["a"]);
+    *places.target.refuses.lock().unwrap() = Some(Error::Full("a".into()));
+    let run = places.run(Kind::Move).await;
+    assert!(matches!(run.work(HashSet::new(), &|_| {}).await, Err(Error::Full(_))));
+    assert_eq!((outcomes(&run), places.source.paths().len()), (vec![State::Copying], 1));
+    work(&run).await;
+    assert_eq!(run.summary().moved.files, 1);
+}
+
+#[tokio::test]
+async fn without_a_trash_the_original_goes_only_if_the_user_agrees() {
+    let places = missing(MemoryStorage::without_trash(), &["a", "b"]);
+    let run = places.run(Kind::Move).await;
+    work(&run).await;
+    assert!(run.states().iter().all(State::has_no_trash));
+    assert_eq!(places.paths(), (vec!["a".into(), "b".into()], vec!["a".into(), "b".into()]));
+    // It is asked for later, when Unikat was closed in between.
+    let path = run.path().to_owned();
+    drop(run);
+    let run = places.resume(&path).await;
+    run.work([1].into(), &|_| {}).await.unwrap();
+    assert_eq!(places.paths(), (vec!["a".into()], vec!["a".into(), "b".into()]));
+    assert!(matches!(outcomes(&run)[1], State::Done(Outcome::Moved { way: Way::Forever, .. })));
+    logged(&run);
+}
+
+#[tokio::test]
+async fn a_copy_is_made_again_if_it_is_not_there_when_the_user_agrees() {
+    let places = missing(MemoryStorage::without_trash(), &["a"]);
+    let run = places.run(Kind::Move).await;
+    work(&run).await;
+    write(&places.target.storage, "a", "A");
+    run.work([0].into(), &|_| {}).await.unwrap();
+    assert_eq!(places.paths(), (vec![], vec!["a".into(), "a (2)".into()]));
+    logged(&run);
+}
+
+#[tokio::test]
+async fn after_a_crash_while_copying_nothing_is_missing_or_there_twice() {
+    for kind in [Kind::Copy, Kind::Move] {
+        let places = missing(MemoryStorage::default(), &["x/a.jpg"]);
+        let path = places.crash_while_copying(kind).await;
+        assert_eq!(places.paths(), (vec!["x/a.jpg".into()], vec!["x/a.jpg".into()]));
+        let run = places.resume(&path).await;
+        work(&run).await;
+        assert_eq!(places.target.storage.paths(), ["x/a.jpg"]);
+        assert_eq!(places.source.paths().len(), usize::from(kind == Kind::Copy));
+        logged(&run);
+    }
+}
+
+#[tokio::test]
+async fn after_a_crash_while_the_original_goes_it_is_clear_that_it_did() {
+    let places = missing(MemoryStorage::default(), &["a"]);
+    let run = places.run(Kind::Move).await;
+    work(&run).await;
+    let path = run.path().to_owned();
+    drop(run);
+    // Takes away the last two lines: that it was done, and the end.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    std::fs::write(&path, lines[..lines.len() - 2].join("\n") + "\n").unwrap();
+    assert!(matches!(log::read(&path).unwrap().states[..], [State::Removing { way: Way::Trash, .. }]));
+    let run = places.resume(&path).await;
+    work(&run).await;
+    assert_eq!(run.summary().moved.files, 1);
+    assert_eq!(places.paths(), (vec![], vec!["a".into()]));
+}
+
+#[tokio::test]
+async fn stopping_calls_off_a_copy_that_takes_long() {
+    let places = missing(MemoryStorage::default(), &["a"]);
+    places.target.is_stuck.store(true, Ordering::Relaxed);
+    let run = places.run(Kind::Move).await;
+    let stop = async {
+        places.target.stuck.notified().await;
+        run.stop();
+    };
+    let (worked, ()) = tokio::join!(run.work(HashSet::new(), &|_| {}), stop);
+    worked.unwrap();
+    assert_eq!((outcomes(&run), run.summary().open.files), (vec![State::Open], 1));
+    logged(&run);
+    places.target.is_stuck.store(false, Ordering::Relaxed);
+    work(&run).await;
+    assert_eq!(places.paths(), (vec![], vec!["a".into()]));
+}
+
+#[tokio::test]
+async fn deletions_come_before_transfers() {
+    let places = missing(MemoryStorage::default(), &["only"]);
+    write(&places.source, "both", "both");
+    write(&places.target.storage, "both", "both");
+    let run = places.run(Kind::Move).await;
+    work(&run).await;
+    assert_eq!(places.source.trashed(), ["both", "only"]);
+    let summary = run.summary();
+    assert_eq!((summary.trashed.files, summary.moved.files), (1, 1));
+}
+
+/// A log of a version that could not transfer anything.
+#[tokio::test]
+async fn an_older_log_can_still_be_read() {
+    let places = places(MemoryStorage::default(), &["a"]);
+    let run = places.run().await;
+    work(&run).await;
+    let path = run.path().to_owned();
+    let none = r#""copied":{"files":0,"bytes":0},"moved":{"files":0,"bytes":0},"stayed":{"files":0,"bytes":0},"#;
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(none), "{text}");
+    std::fs::write(&path, text.replace(none, "")).unwrap();
+    assert_eq!(log::read(&path).unwrap().states, run.states());
+    assert_eq!(log::list(&places.logs()).unwrap().entries[0].rest.unwrap().1, run.summary());
 }

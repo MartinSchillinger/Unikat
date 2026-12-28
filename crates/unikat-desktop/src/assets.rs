@@ -20,6 +20,7 @@ icon_assets!(
         Eye,
         FileText,
         Folder,
+        FolderSearch,
         FolderTree,
         Image,
         ListChecks,

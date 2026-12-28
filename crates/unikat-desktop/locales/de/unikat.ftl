@@ -1,5 +1,4 @@
 app-title = Unikat
-not-built-yet = Dieser Teil ist noch nicht fertig.
 crash-last-time = Unikat ist beim letzten Mal abgestürzt. Ein Bericht liegt im Ordner „logs/crashes“ bei den Daten von Unikat.
 
 sidebar-label = Navigation
@@ -15,7 +14,7 @@ step-setup = Einrichten
 step-duplicates = Duplikate
 step-duplicates-purpose = Hier stehen die Dateien mit identischem Inhalt.
 step-folders = Ordnerabgleich
-step-folders-purpose = Hier siehst du, welche Dateien einem von zwei Ordnern fehlen.
+step-folders-purpose = Hier siehst du, welche Dateien einem von zwei Ordnern fehlen, und kannst sie kopieren oder verschieben.
 step-dry-run = Probelauf
 step-dry-run-purpose = Hier steht, was geschehen würde, bevor etwas geschieht.
 
@@ -200,6 +199,91 @@ found-download-stop = Vergleich abbrechen
 found-download-failed = Der Vergleich Byte für Byte hat nicht geklappt: { $details }
 found-locked = Dieses Ergebnis wurde schon ausgeführt und lässt sich nicht mehr ändern. Starte für den aktuellen Stand eine neue Suche.
 
+folders-searching = Die Suche läuft noch. Danach siehst du hier, was welchem Ordner fehlt.
+folders-one-place = Dafür braucht es zwei Orte. Wähle unter „Einrichten“ eine Quelle und ein Ziel.
+folders-none = An beiden Orten gibt es keine Dateien, die das Regelwerk einbezieht.
+folders-none-shown = Hier gibt es keine Ordner.
+folders-same-place = Die beiden Orte überschneiden sich oder werden miteinander synchronisiert. Deshalb kopiert und verschiebt Unikat hier nichts.
+folders-incomplete = { $name } wurde nicht vollständig durchsucht. Was dort nicht gefunden wurde, zählt deshalb nicht als fehlend: { $details }
+folders-all = Alle Ordner { $count }
+folders-different = Unterschiedlich { $count }
+folders-alone = Ohne Gegenstück { $count }
+folders-list = Ordner
+folders-files = Dateien
+folders-result = Ergebnis
+folders-count = { $count ->
+    [one] 1 Datei
+   *[other] { $count } Dateien
+}
+folders-same = Gleich
+folders-source-more = Quelle hat { $count } mehr
+folders-target-more = Ziel hat { $count } mehr
+folders-other-files = Unterschiedliche Dateien
+folders-not-sure = Nicht alles geprüft
+folders-no-counterpart = Kein Gegenstück gefunden
+folders-new-folder = Kein Gegenstück gefunden. Was du kopierst oder verschiebst, kommt hier in den Ordner „{ $folder }“.
+folders-common = { $count } davon auf beiden Seiten
+folders-find-target = Im Ziel suchen …
+folders-find-source = In der Quelle suchen …
+folders-missing-target = { $count ->
+    [one] Eine Datei fehlt im Ziel
+   *[other] { $count } Dateien fehlen im Ziel
+}
+folders-missing-source = { $count ->
+    [one] Eine Datei fehlt in der Quelle
+   *[other] { $count } Dateien fehlen in der Quelle
+}
+folders-elsewhere-target = { $count ->
+    [one] Eine Datei liegt im Ziel in einem anderen Ordner
+   *[other] { $count } Dateien liegen im Ziel in einem anderen Ordner
+}
+folders-elsewhere-source = { $count ->
+    [one] Eine Datei liegt in der Quelle in einem anderen Ordner
+   *[other] { $count } Dateien liegen in der Quelle in einem anderen Ordner
+}
+folders-unclear-target = { $count ->
+    [one] Eine Datei ist im Ziel vielleicht unter dem, was Unikat nicht prüfen konnte
+   *[other] { $count } Dateien sind im Ziel vielleicht unter dem, was Unikat nicht prüfen konnte
+}
+folders-unclear-source = { $count ->
+    [one] Eine Datei ist in der Quelle vielleicht unter dem, was Unikat nicht prüfen konnte
+   *[other] { $count } Dateien sind in der Quelle vielleicht unter dem, was Unikat nicht prüfen konnte
+}
+folders-unchecked = { $count ->
+    [one] Etwas in diesem Ordner konnte Unikat nicht prüfen. Den Grund siehst du unter „Duplikate“.
+   *[other] { $count } Dateien oder Ordner hier konnte Unikat nicht prüfen. Die Gründe siehst du unter „Duplikate“.
+}
+folders-nothing-missing = Von hier fehlt am anderen Ort nichts.
+folders-select-all = Alle auswählen
+folders-copy = Kopieren
+folders-move = Verschieben
+folders-copies-marked = { $count ->
+    [one] 1 Kopie vorgemerkt
+   *[other] { $count } Kopien vorgemerkt
+}
+folders-moves-marked = { $count ->
+    [one] 1 Datei zum Verschieben vorgemerkt
+   *[other] { $count } Dateien zum Verschieben vorgemerkt
+}
+folders-will-copy = wird kopiert
+folders-will-move = wird verschoben
+folders-will-go = wird als Duplikat gelöscht
+folders-hint = Vorhandene Dateien werden nie überschrieben. Bisher ist nichts übertragen.
+folders-find-title-target = Ordner im Ziel suchen
+folders-find-title-source = Ordner in der Quelle suchen
+folders-find-text = Unikat sucht „{ $name }“ nach den Inhalten der { $count ->
+    [one] einen Datei
+   *[other] { $count } Dateien
+} darin, nicht nur nach dem Namen.
+folders-find-none = Dort liegt keine dieser Dateien, und kein Ordner heißt so.
+folders-find-common = { $common } von { $count } Dateien gemeinsam
+folders-find-name-only = Nur der Name ist gleich, keine gemeinsamen Dateien
+folders-find-more = { $count ->
+    [one] Ein weiterer Ordner hat weniger gemeinsam.
+   *[other] { $count } weitere Ordner haben weniger gemeinsam.
+}
+folders-find-choose = Diesen Ordner abgleichen
+
 judge-title = Welches bleibt? Bild { $number } von { $total }
 judge-title-file = Welche bleibt? Datei { $number } von { $total }
 judge-keep-left = Links behalten
@@ -324,13 +408,16 @@ update-off = Diese Ausgabe von Unikat sucht nicht nach Updates.
 plan-banner = Das ist ein Probelauf. Noch wurde keine Datei verändert. So würde es ablaufen:
 plan-trash = in den Papierkorb
 plan-forever = endgültig löschen
+plan-copy = kopieren
+plan-move = verschieben
 plan-untouched = nicht angefasst
 plan-open = { $count } noch zu entscheiden
 plan-filters = Anzeigen
 plan-show-all = Alles { $count }
 plan-show-deleted = Löschen { $count }
+plan-show-transferred = Kopieren und verschieben { $count }
 plan-show-untouched = Nicht angefasst { $count }
-plan-nothing = Es gibt nichts zu tun: Die Suche hat keine Duplikate gefunden.
+plan-nothing = Es gibt nichts zu tun: Die Suche hat keine Duplikate gefunden, und zum Kopieren oder Verschieben ist nichts vorgemerkt.
 plan-list = Dateien
 plan-column-what = Aktion
 plan-column-file = Datei
@@ -344,12 +431,18 @@ plan-more-copies = { $count ->
 }
 plan-what-trash = Papierkorb
 plan-what-forever = Endgültig löschen
+plan-what-copy = Kopieren
+plan-what-move = Verschieben
 plan-what-untouched = Nicht angefasst
 plan-stays-unchanged = unverändert
 plan-stays-all = alle { $count } Kopien
 plan-why-open = Noch zu entscheiden
 plan-why-same-file = Ist dieselbe Datei, keine Kopie
 plan-why-unconfirmed = Noch nicht Byte für Byte verglichen
+plan-why-missing-target = Fehlt im Ziel
+plan-why-missing-source = Fehlt in der Quelle
+plan-why-renamed = Neuer Name: { $name }
+plan-why-move-forever = Das Original wird endgültig gelöscht
 plan-by-rule = Regel
 plan-by-user = Deine Entscheidung
 plan-save = Liste speichern …
@@ -361,6 +454,17 @@ run-trash-title = { $count ->
    *[other] { $count } Dateien in den Papierkorb legen?
 }
 run-trash-agree = In den Papierkorb legen
+run-title = Den Plan ausführen?
+run-agree = Ausführen
+run-copy-text = { $count ->
+    [one] „{ $name }“ bekommt eine Kopie ({ $size }).
+   *[other] „{ $name }“ bekommt { $count } Kopien ({ $size }).
+}
+run-move-text = { $count ->
+    [one] Nach „{ $name }“ wird eine Datei verschoben ({ $size }). Das Original geht erst, wenn die Kopie geprüft ist.
+   *[other] Nach „{ $name }“ werden { $count } Dateien verschoben ({ $size }). Jedes Original geht erst, wenn seine Kopie geprüft ist.
+}
+run-transfer-checks = Dabei wird keine Datei überschrieben. Ist ein Name inzwischen vergeben, bekommt die Kopie eine Nummer.
 run-trash-text = { $count ->
     [one] „{ $name }“: Eine Datei ({ $size }) kommt in den Papierkorb.
    *[other] „{ $name }“: { $count } Dateien ({ $size }) kommen in den Papierkorb.
@@ -383,6 +487,10 @@ run-forever-agree = { $count ->
     [one] Eine Datei endgültig löschen
    *[other] { $count } Dateien endgültig löschen
 }
+run-forever-agree-all = { $count ->
+    [one] Ausführen und eine Datei endgültig löschen
+   *[other] Ausführen und { $count } Dateien endgültig löschen
+}
 run-forever-ask = { $count ->
     [one] Eine Datei endgültig löschen …
    *[other] { $count } Dateien endgültig löschen …
@@ -392,13 +500,13 @@ run-shared-text = { $count ->
    *[other] { $count } Dateien gehören anderen, die sie mit dir geteilt haben. Sie verschwinden auch für die anderen.
 }
 run-checks = Vor jedem Löschen prüft Unikat noch einmal, ob die Datei und eine Kopie, die bleibt, da und unverändert sind.
-run-preparing = Unikat bereitet das Löschen vor …
-run-working = Unikat löscht
+run-preparing = Unikat bereitet alles vor …
+run-working = Unikat arbeitet
 run-stopping = Unikat hält an
 run-progress = { $done } von { $total } Dateien
 run-left-so-far = { $count ->
-    [one] Eine Datei wurde nicht gelöscht. Den Grund siehst du am Ende.
-   *[other] { $count } Dateien wurden nicht gelöscht. Die Gründe siehst du am Ende.
+    [one] Bei einer Datei hat es nicht geklappt. Den Grund siehst du am Ende.
+   *[other] Bei { $count } Dateien hat es nicht geklappt. Die Gründe siehst du am Ende.
 }
 run-keep-open = Lass Unikat so lange geöffnet. Alles, was geschieht, steht im Protokoll.
 run-stop = Anhalten
@@ -407,27 +515,30 @@ run-go-on = { $count ->
    *[other] Mit { $count } Dateien fortsetzen
 }
 run-back = Zurück zum Probelauf
-run-not-started = Es wurde nichts gelöscht
-run-synced = Die beiden Orte werden inzwischen miteinander synchronisiert. Was an einem gelöscht wird, verschwindet auch am anderen. Deshalb löscht Unikat hier nichts.
-run-log-failed = Das Protokoll lässt sich nicht schreiben oder lesen. Ohne Protokoll löscht Unikat nichts. ({ $details })
+run-not-started = Es wurde nichts verändert
+run-synced = Die beiden Orte werden inzwischen miteinander synchronisiert. Was an einem gelöscht wird, verschwindet auch am anderen. Deshalb ändert Unikat hier nichts.
+run-log-failed = Das Protokoll lässt sich nicht schreiben oder lesen. Ohne Protokoll ändert Unikat nichts. ({ $details })
 run-place-failed = Ein Ort ist nicht erreichbar. Ist das Laufwerk verbunden? ({ $details })
-run-busy = Unikat löscht gerade noch Dateien. Danach kannst du neu suchen.
-run-update-waits = Das Update wartet, bis Unikat mit dem Löschen fertig ist.
-run-update-first = Unikat installiert gerade ein Update und startet danach neu. Lösche die Dateien erst dann.
-run-quit-title = Unikat löscht gerade
-run-quit-text = Unikat bringt die Dateien zu Ende, an denen es gerade arbeitet, und beendet sich dann. Den Rest kannst du später unter „Protokolle“ fortsetzen.
+run-full = Für „{ $file }“ reicht der Platz nicht. Schaffe Platz am anderen Ort oder, wenn Unikat aus OneDrive kopiert, auf diesem Rechner. Dann kannst du fortsetzen.
+run-busy = Unikat arbeitet gerade noch an deinen Dateien. Danach kannst du neu suchen.
+run-update-waits = Das Update wartet, bis Unikat mit deinen Dateien fertig ist.
+run-update-first = Unikat installiert gerade ein Update und startet danach neu. Führe den Plan erst dann aus.
+run-quit-title = Unikat arbeitet gerade
+run-quit-text = Unikat hält an, sobald keine Datei mehr halb fertig ist, und beendet sich dann. Den Rest kannst du später unter „Protokolle“ fortsetzen.
 run-quit-agree = Anhalten und beenden
 
 logs-title = Protokolle
-logs-purpose = Hier steht zu jedem Lauf, was gelöscht wurde, was nicht und warum.
-logs-none = Noch kein Protokoll. Es entsteht, sobald Unikat Dateien löscht.
-logs-interrupted = Unikat wurde beim Löschen unterbrochen. Unter „Protokolle“ siehst du, was erledigt ist, und kannst den Rest fortsetzen.
+logs-purpose = Hier steht zu jedem Lauf, was gelöscht, kopiert und verschoben wurde, was nicht und warum.
+logs-none = Noch kein Protokoll. Es entsteht, sobald Unikat Dateien löscht, kopiert oder verschiebt.
+logs-interrupted = Unikat wurde bei der Arbeit an deinen Dateien unterbrochen. Unter „Protokolle“ siehst du, was erledigt ist, und kannst den Rest fortsetzen.
 log-reading = Wird gelesen …
 log-back = Alle Protokolle
 log-unreadable = „{ $file }“ lässt sich nicht lesen: { $details }
 log-interrupted = unterbrochen
 log-count-deleted = { $count } gelöscht
-log-count-left = { $count } nicht gelöscht
+log-count-copied = { $count } kopiert
+log-count-moved = { $count } verschoben
+log-count-left = { $count } nicht erledigt
 log-count-open = { $count } offen
 log-result-done = Erledigt
 log-result-but = { $count ->
@@ -444,9 +555,12 @@ log-started = { $name }, begonnen { $started }
 log-ended-early = Der Lauf endete vorzeitig: { $details }
 log-trashed-total = im Papierkorb
 log-deleted-total = endgültig gelöscht
-log-left-total = nicht gelöscht
+log-copied-total = kopiert
+log-moved-total = verschoben
+log-stayed-total = kopiert, Original noch da
+log-left-total = nicht erledigt
 log-open-total = noch offen
-log-show-left = Nicht gelöscht { $count }
+log-show-left = Nicht erledigt { $count }
 log-column-what = Ergebnis
 log-open = Offen
 log-unclear = Unklar
@@ -454,12 +568,21 @@ log-unclear-why = Hier wurde Unikat unterbrochen. Beim Fortsetzen prüft es die 
 log-trashed = Im Papierkorb
 log-deleted = Endgültig gelöscht
 log-presumed-why = Vermutlich kurz vor der Unterbrechung gelöscht
+log-copied = Kopiert
+log-moved = Verschoben
+log-stayed = Nur kopiert
+log-not-copied = Nicht kopiert
+log-not-moved = Nicht verschoben
+log-original-trashed = Das Original liegt im Papierkorb
+log-original-deleted = Das Original ist endgültig gelöscht
 log-left = Nicht gelöscht
 log-why-changed = Seit der Suche geändert
 log-why-gone = War schon nicht mehr da
 log-why-no-copy = Keine unveränderte Kopie mehr da
 log-why-same-file = Ist dieselbe Datei wie die Kopie
 log-why-no-trash = Der Papierkorb nimmt sie nicht
+log-why-not-whole = OneDrive gibt die Datei nicht vollständig heraus. Bei Live Photos fehlt dann das Video, deshalb bleibt das Original.
+log-why-altered = OneDrive hat die Kopie „{ $name }“ beim Speichern verändert. Sie liegt dort, das Original bleibt.
 log-why-failed = Fehler: { $details }
 log-save = Protokoll speichern …
 log-file-name = Unikat Protokoll

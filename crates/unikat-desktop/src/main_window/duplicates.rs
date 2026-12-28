@@ -1040,7 +1040,7 @@ fn render_bar(name: SharedString, read: Option<(Total, Total)>, cx: &App) -> Any
 }
 
 /// Something the user should know that is no error.
-fn notice(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
+pub(super) fn notice(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
         .id(id)
@@ -1057,7 +1057,7 @@ fn notice(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
 }
 
 /// Stands where a list would be if there was anything in it.
-fn render_nothing(text: SharedString, cx: &App) -> AnyElement {
+pub(super) fn render_nothing(text: SharedString, cx: &App) -> AnyElement {
     div()
         .id("found-nothing")
         .role(Role::Note)

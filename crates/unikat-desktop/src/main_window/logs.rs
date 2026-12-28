@@ -6,13 +6,13 @@ use std::sync::Arc;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::{Entity, EventEmitter, Task, UniformListScrollHandle};
-use unikat_core::compare::Total;
+use unikat_core::compare::{Step as Planned, Total};
 use unikat_core::place::{Scope, Side};
 use unikat_core::run::log::{self, Entry, Logged, Logs};
 use unikat_core::run::{Outcome, State, Way, Why};
 
 use super::dry_run::{by, count_text, figure, footer, retention};
-use super::file_list::{self, Filter, Row, Stays, copies, state_text};
+use super::file_list::{self, Filter, Row, Stays, copies, missing_text, state_text};
 use super::*;
 use crate::controls::problem;
 use crate::deletion::{Deletion, Ended, describe, logs_folder};
@@ -77,7 +77,7 @@ impl LogsPage {
             this.update(cx, |this, cx| {
                 this.open = Some(match log {
                     Ok(log) => {
-                        this.only_left = log.summary().left.files > 0;
+                        this.only_left = log.summary().failed() > 0;
                         Open::Log(Arc::new(log))
                     }
                     Err(error) => Open::Failed(describe(&error, cx)),
@@ -115,14 +115,15 @@ impl LogsPage {
         let result = match entry.rest {
             None => t(cx, "log-interrupted"),
             Some((_, summary)) => {
-                let deleted = summary.trashed.files + summary.forever.files;
-                let mut parts = vec![count_text("log-count-deleted", deleted, cx)];
-                for (key, total) in [("log-count-left", summary.left), ("log-count-open", summary.open)] {
-                    if total.files > 0 {
-                        parts.push(count_text(key, total.files, cx));
-                    }
-                }
-                parts.join(", ").into()
+                let counts = [
+                    ("log-count-deleted", summary.trashed.files + summary.forever.files),
+                    ("log-count-copied", summary.copied.files),
+                    ("log-count-moved", summary.moved.files),
+                    ("log-count-left", summary.failed()),
+                    ("log-count-open", summary.open.files),
+                ];
+                let parts = counts.into_iter().filter(|(_, count)| *count > 0);
+                parts.map(|(key, count)| count_text(key, count, cx)).collect::<Vec<_>>().join(", ").into()
             }
         };
         let path = entry.path.clone();
@@ -227,7 +228,7 @@ pub(super) fn render_done(
     let theme = cx.theme().clone();
     let summary = log.summary();
     let two = matches!(log.head.scope, Scope::Two { .. });
-    let result = match (log.ended, summary.open.files, summary.left.files) {
+    let result = match (log.ended, summary.open.files, summary.failed()) {
         (None, ..) => t(cx, "log-result-interrupted"),
         (_, 0, 0) => t(cx, "log-result-done"),
         (_, 0, left) => count_text("log-result-but", left, cx),
@@ -251,33 +252,33 @@ pub(super) fn render_done(
     };
     let size = |total: Total, cx: &App| format::size(total.bytes, cx);
     let mut figures = Vec::new();
-    if summary.trashed.files > 0 || summary.forever.files == 0 {
-        figures.push(figure("log-trashed-total", summary.trashed.files, size(summary.trashed, cx), cx));
-    }
-    for (id, total) in
-        [("log-deleted-total", summary.forever), ("log-left-total", summary.left), ("log-open-total", summary.open)]
-    {
+    for (id, total) in [
+        ("log-trashed-total", summary.trashed),
+        ("log-deleted-total", summary.forever),
+        ("log-copied-total", summary.copied),
+        ("log-moved-total", summary.moved),
+        ("log-stayed-total", summary.stayed),
+        ("log-left-total", summary.left),
+        ("log-open-total", summary.open),
+    ] {
         if total.files > 0 {
             figures.push(figure(id, total.files, size(total, cx), cx));
         }
     }
     // Where to look for what is in a trash.
     let hints = Side::BOTH.into_iter().filter_map(|side| {
-        let trashed =
-            |state: &State| matches!(state, State::Done(Outcome::Deleted(Way::Trash) | Outcome::Presumed(Way::Trash)));
+        let trashed = |state: &State| state.went() == Some(Way::Trash);
         let any = log.steps.iter().zip(&log.states).any(|(step, state)| step.file().side == side && trashed(state));
         any.then(|| retention(&log.head.scope, side, cx)).flatten()
     });
     let mut hints: Vec<_> = hints.collect();
     hints.dedup();
 
-    let shown: Arc<[usize]> = (0..log.steps.len())
-        .filter(|&i| !only_left || !matches!(log.states[i], State::Done(Outcome::Deleted(_) | Outcome::Presumed(_))))
-        .collect();
-    let not_deleted = summary.left.files + summary.open.files;
+    let shown: Arc<[usize]> = (0..log.steps.len()).filter(|&i| !only_left || !log.states[i].is_done()).collect();
+    let not_done = summary.failed() + summary.open.files;
     let filters = vec![
         Filter { id: "log-show-all", label: count_text("plan-show-all", log.steps.len(), cx), chosen: !only_left },
-        Filter { id: "log-show-left", label: count_text("log-show-left", not_deleted, cx), chosen: only_left },
+        Filter { id: "log-show-left", label: count_text("log-show-left", not_done, cx), chosen: only_left },
     ];
     let filters = file_list::render_filters(filters, cx, move |id, cx| choose(id == "log-show-left", cx));
     let rows = {
@@ -316,17 +317,30 @@ pub(super) fn render_done(
 
 fn log_row(log: &Logged, i: usize, cx: &App) -> Option<Row> {
     let (step, state) = (log.steps.get(i)?, log.states.get(i)?);
-    let (what, tone, why) = state_text(state, cx);
-    Some(Row {
-        what,
-        tone,
-        side: step.file().side,
-        path: step.file().entry.path.clone(),
-        size: Some(step.file().entry.size),
-        stays: match state {
-            State::Done(Outcome::Left(Why::NoCopy)) => Stays::Text(t(cx, "plan-stays-unchanged")),
-            _ => copies(step.stays()),
-        },
-        why: if why.is_empty() { by(step.by(), cx) } else { why },
-    })
+    let (what, tone, why) = state_text(step, state, cx);
+    let file = step.file();
+    let (stays, planned) = match step {
+        Planned::Delete(deletion) => {
+            let stays = match state {
+                State::Done(Outcome::Left(Why::NoCopy)) => Stays::Text(t(cx, "plan-stays-unchanged")),
+                _ => copies(deletion.stays()),
+            };
+            (stays, by(deletion.by(), cx))
+        }
+        Planned::Transfer(transfer) => {
+            let to = state.copy().map_or(transfer.to(), |copy| &copy.path);
+            let stays = match state {
+                State::Done(Outcome::Left(_)) => Stays::Text(t(cx, "plan-stays-unchanged")),
+                _ => Stays::Copies { side: file.side.other(), path: to.to_owned(), more: 0 },
+            };
+            (stays, missing_text(file.side, &file.entry.path, to, cx))
+        }
+    };
+    let why = match step {
+        _ if why.is_empty() => planned,
+        // The name of the copy has to be known, too.
+        Planned::Transfer(_) if state.is_done() => format!("{why}. {planned}").into(),
+        _ => why,
+    };
+    Some(Row { what, tone, side: file.side, path: file.entry.path.clone(), size: Some(file.entry.size), stays, why })
 }

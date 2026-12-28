@@ -1,14 +1,15 @@
 //! A storage in memory, for tests of everything built on [`Storage`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+use std::io::{self, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 
-use super::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Storage, Unchecked};
+use super::{Checksum, ChecksumKind, Content, FileEntry, FileIdentity, Found, NewFile, Storage, Unchecked};
 use crate::picture::{self, Picture, PictureSize};
 use crate::{Error, Result};
 
@@ -17,6 +18,19 @@ struct File {
     content: Vec<u8>,
     modified: Timestamp,
     version: u64,
+}
+
+impl File {
+    fn entry(&self, path: &str) -> FileEntry {
+        FileEntry {
+            id: path.to_owned(),
+            path: path.to_owned(),
+            size: self.content.len() as u64,
+            modified: self.modified,
+            version: self.version.to_string(),
+            checksum: None,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -151,14 +165,7 @@ impl Storage for MemoryStorage {
                 (contents.files.clone(), contents.unchecked.clone())
             };
             for (path, file) in files {
-                report(Found::File(FileEntry {
-                    id: path.clone(),
-                    path,
-                    size: file.content.len() as u64,
-                    modified: file.modified,
-                    version: file.version.to_string(),
-                    checksum: None,
-                }));
+                report(Found::File(file.entry(&path)));
             }
             unchecked.into_iter().map(Found::Unchecked).for_each(report);
             if self.contents().interrupted {
@@ -225,6 +232,38 @@ impl Storage for MemoryStorage {
             contents.unchanged(file)?;
             contents.files.remove(&file.id);
             Ok(())
+        })
+    }
+
+    fn content<'a>(&'a self, file: &'a FileEntry, _: &'a Path) -> BoxFuture<'a, Result<Content>> {
+        Box::pin(async move {
+            let mut contents = self.contents();
+            let content = contents.unchanged(file)?.content.clone();
+            if contents.unreadable.contains(&file.path) {
+                return Err(io::Error::other("broken").into());
+            }
+            contents.read.push(file.path.clone());
+            let mut copy = tempfile::tempfile()?;
+            copy.write_all(&content)?;
+            Ok(Content::new(copy, content.len() as u64, |_| Ok(())))
+        })
+    }
+
+    fn create<'a>(&'a self, new: &'a NewFile, content: &'a Content) -> BoxFuture<'a, Result<FileEntry>> {
+        Box::pin(async move {
+            let mut bytes = vec![0; usize::try_from(content.size()).expect("it fits in the memory")];
+            let mut reader = content.reader()?;
+            reader.read(&mut bytes)?;
+            reader.finish()?;
+            if let Some(there) = self.contents().files.get(&new.path)
+                && there.content != bytes
+            {
+                return Err(Error::Taken(new.path.clone()));
+            } else if !self.paths().contains(&new.path) {
+                self.write(&new.path, &bytes, new.modified);
+            }
+            let contents = self.contents();
+            Ok(contents.files[&new.path].entry(&new.path))
         })
     }
 }
