@@ -303,12 +303,18 @@ async fn crash(places: &Places) -> PathBuf {
         })
     };
     let run = places.run_with(source).await;
+    // Both go at the same time. The first one has to come to its end, or its
+    // line is still being written and keeps the log locked.
+    let done = Notify::new();
+    let report = |i: usize| {
+        if matches!(run.states()[i], State::Done(_)) {
+            done.notify_one();
+        }
+    };
     tokio::select! {
-        _ = run.work(HashSet::new(), &|_| {}) => unreachable!("it is stuck"),
-        () = stuck.notified() => {}
+        _ = run.work(HashSet::new(), &report) => unreachable!("it is stuck"),
+        _ = futures_util::future::join(stuck.notified(), done.notified()) => {}
     }
-    // Lets the first file come to its end.
-    let _ = tokio::time::timeout(std::time::Duration::from_millis(50), std::future::pending::<()>()).await;
     run.path().to_owned()
 }
 
