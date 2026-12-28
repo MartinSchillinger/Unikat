@@ -27,6 +27,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 mod dry_run;
 #[path = "ui/duplicates.rs"]
 mod duplicates;
+#[path = "ui/judge.rs"]
+mod judge;
 #[path = "ui/rules.rs"]
 mod rules;
 #[path = "ui/setup.rs"]

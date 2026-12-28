@@ -19,6 +19,7 @@ dirs.workspace = true
 file-id.workspace = true
 futures-channel.workspace = true
 futures-util.workspace = true
+image.workspace = true
 jiff.workspace = true
 keyring.workspace = true
 rand.workspace = true

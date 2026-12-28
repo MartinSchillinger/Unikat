@@ -247,6 +247,8 @@ mod tests {
         ("total", "4 GB"),
         ("source", "s"),
         ("target", "t"),
+        ("number", "1"),
+        ("date", "1.1.2026"),
     ];
 
     #[test]

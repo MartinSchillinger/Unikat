@@ -18,6 +18,7 @@ use jiff::Timestamp;
 use self::trash::Trash;
 use super::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Reason, Storage, Unchecked};
 use crate::names::{self, Folders};
+use crate::picture::{self, Picture, PictureSize};
 use crate::quick_xor::QuickXor;
 use crate::{Error, Result};
 
@@ -142,7 +143,7 @@ impl Storage for LocalStorage {
     fn checksum<'a>(&'a self, file: &'a FileEntry, kind: ChecksumKind) -> BoxFuture<'a, Result<Checksum>> {
         self.run(file, move |folder, file, stop| {
             let (path, now) = folder.unchanged(file, stop)?;
-            let checksum = read(&path, &file.path, &now, kind, stop)?;
+            let checksum = sum_up(&path, &file.path, &now, kind, stop)?;
             folder.remember(file, checksum);
             Ok(checksum)
         })
@@ -157,6 +158,19 @@ impl Storage for LocalStorage {
 
     fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
         self.run(file, |folder, file, stop| folder.unchanged(file, stop).map(|_| ()))
+    }
+
+    fn picture<'a>(&'a self, file: &'a FileEntry, size: PictureSize) -> BoxFuture<'a, Result<Picture>> {
+        self.run(file, move |folder, file, stop| {
+            let none = || Error::NoPicture(file.path.clone());
+            if !picture::is_known(file.name()) || file.size > picture::LARGEST_FILE {
+                return Err(none());
+            }
+            let (path, now) = folder.unchanged(file, stop)?;
+            let mut content = Vec::new();
+            read(&path, &file.path, &now, stop, |piece| content.extend_from_slice(piece))?;
+            picture::decode(&content, size).ok_or_else(none)
+        })
     }
 
     fn trash<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
@@ -226,7 +240,7 @@ impl Folder {
             }
             _ => return Ok(false),
         };
-        let same = read(path, &file.path, now, checksum.kind(), stop)? == checksum;
+        let same = sum_up(path, &file.path, now, checksum.kind(), stop)? == checksum;
         if same && let Some(known) = self.known().get_mut(&file.id) {
             known.also = Some(now.version());
         }
@@ -293,16 +307,22 @@ impl State {
     }
 }
 
-/// The checksum of a file that is in the state `now`. Fails if it changes
-/// before the last byte is read.
-fn read(path: &Path, shown: &str, now: &State, kind: ChecksumKind, stop: Stop<'_>) -> Result<Checksum> {
+/// The checksum of a file that is in the state `now`.
+fn sum_up(path: &Path, shown: &str, now: &State, kind: ChecksumKind, stop: Stop<'_>) -> Result<Checksum> {
+    let mut sum = Sum::new(kind);
+    read(path, shown, now, stop, |piece| sum.update(piece))?;
+    Ok(sum.finish())
+}
+
+/// Reads a file that is in the state `now`, piece by piece. Fails if it
+/// changes before the last byte is read.
+fn read(path: &Path, shown: &str, now: &State, stop: Stop<'_>, mut take: impl FnMut(&[u8])) -> Result<()> {
     let changed = || Error::Changed(shown.to_owned());
     let mut file =
         File::open(path).map_err(|error| if is_gone(&error) { Error::Gone(shown.to_owned()) } else { error.into() })?;
     if State::of(&file.metadata()?)? != *now {
         return Err(changed());
     }
-    let mut sum = Sum::new(kind);
     let mut piece = vec![0; PIECE];
     let mut length = 0;
     loop {
@@ -312,7 +332,7 @@ fn read(path: &Path, shown: &str, now: &State, kind: ChecksumKind, stop: Stop<'_
         match file.read(&mut piece) {
             Ok(0) => break,
             Ok(read) => {
-                sum.update(&piece[..read]);
+                take(&piece[..read]);
                 length += read as u64;
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
@@ -322,7 +342,7 @@ fn read(path: &Path, shown: &str, now: &State, kind: ChecksumKind, stop: Stop<'_
     if length != now.size || State::of(&file.metadata()?)? != *now {
         return Err(changed());
     }
-    Ok(sum.finish())
+    Ok(())
 }
 
 enum Sum {

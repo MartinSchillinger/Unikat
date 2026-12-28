@@ -9,6 +9,7 @@ use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 
 use super::{Checksum, ChecksumKind, FileEntry, FileIdentity, Found, Storage, Unchecked};
+use crate::picture::{self, Picture, PictureSize};
 use crate::{Error, Result};
 
 #[derive(Debug, Clone)]
@@ -192,6 +193,17 @@ impl Storage for MemoryStorage {
 
     fn verify<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { self.contents().unchanged(file).map(|_| ()) })
+    }
+
+    fn picture<'a>(&'a self, file: &'a FileEntry, size: PictureSize) -> BoxFuture<'a, Result<Picture>> {
+        Box::pin(async move {
+            let contents = self.contents();
+            let content = &contents.unchanged(file)?.content;
+            if contents.unreadable.contains(&file.path) {
+                return Err(io::Error::other("broken").into());
+            }
+            picture::decode(content, size).ok_or_else(|| Error::NoPicture(file.path.clone()))
+        })
     }
 
     fn trash<'a>(&'a self, file: &'a FileEntry) -> BoxFuture<'a, Result<()>> {

@@ -24,17 +24,17 @@ pub(super) fn set_up(window: &TestWindow, cx: &mut TestAppContext) {
     }
 }
 
-fn search(window: &TestWindow, cx: &mut TestAppContext) {
+pub(super) fn search(window: &TestWindow, cx: &mut TestAppContext) {
     window.click(cx, "search-start");
     wait_until(cx, |cx| window.shows(cx, "found-show"));
 }
 
-fn result<T>(window: &TestWindow, cx: &mut TestAppContext, read: impl FnOnce(&Comparison) -> T) -> T {
+pub(super) fn result<T>(window: &TestWindow, cx: &mut TestAppContext, read: impl FnOnce(&Comparison) -> T) -> T {
     cx.update(|cx| read(&window.main.read(cx).run().unwrap().read(cx).finished().unwrap().comparison))
 }
 
 /// What would be deleted, by side and path.
-fn deleted(window: &TestWindow, cx: &mut TestAppContext) -> Vec<String> {
+pub(super) fn deleted(window: &TestWindow, cx: &mut TestAppContext) -> Vec<String> {
     let side = |side| if side == Side::Source { "s" } else { "t" };
     result(window, cx, |found| {
         let files = found.plan().deletions().iter().map(|deletion| deletion.file().clone()).collect::<Vec<_>>();
@@ -279,7 +279,7 @@ fn a_place_that_goes_before_the_search_is_reported(cx: &mut TestAppContext) {
 
 /// OneDrive with these files at its top, each as its name, content and the
 /// checksum it tells.
-fn onedrive(files: &[(&str, &str, &str)], cx: &mut TestAppContext) -> (TestWindow, Microsoft) {
+pub(super) fn onedrive(files: &[(&str, &str, &str)], cx: &mut TestAppContext) -> (TestWindow, Microsoft) {
     let window = TestWindow::open_with(ONE_ACCOUNT, cx);
     let microsoft = Microsoft::connect(cx).with_account();
     microsoft.secrets.set(ENTRY, "refresh-1").unwrap();
@@ -306,9 +306,9 @@ fn item(name: &str, content: &str, sum: &str) -> serde_json::Value {
 }
 
 /// Checksums of files that are only online can be anything.
-const SAND: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+pub(super) const SAND: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
-fn search_onedrive(window: &TestWindow, cx: &mut TestAppContext) {
+pub(super) fn search_onedrive(window: &TestWindow, cx: &mut TestAppContext) {
     window.click(cx, "kind-one");
     window.choose(cx, "source-location", "OneDrive privat · ada@example.org");
 }
@@ -378,7 +378,8 @@ fn files_are_downloaded_only_after_the_user_agreed(cx: &mut TestAppContext) {
     let (window, microsoft) = onedrive(&files, cx);
     let downloads = |microsoft: &Microsoft| {
         let requests = microsoft.runtime.block_on(microsoft.server.received_requests()).unwrap();
-        requests.iter().filter(|request| request.url.path().ends_with("/content")).count()
+        let is_file = |path: &str| path.ends_with("/content") && !path.contains("/thumbnails/");
+        requests.iter().filter(|request| is_file(request.url.path())).count()
     };
     let copies = |window: &TestWindow, cx: &mut TestAppContext| {
         result(window, cx, |found| found.duplicates().iter().map(|d| d.copies().len()).collect::<Vec<_>>())
